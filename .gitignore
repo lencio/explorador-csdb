@@ -1,0 +1,10 @@
+# .NET / Avalonia
+bin/
+obj/
+*.user
+# Binarios publicados (van como assets de la release)
+binarios/
+# Datos locales de la app
+ajustes.json
+cache/
+cache-*/
