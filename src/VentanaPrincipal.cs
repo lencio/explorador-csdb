@@ -1,0 +1,1032 @@
+// VentanaPrincipal.cs
+// La ventana del Explorador CSDb, construida en código C# sin XAML.
+//
+// Distribución:
+//   - Cabecera azul oscuro (guiño al C64): título, fuente
+//     (en línea / carpeta local) y botones de carpeta, caché y VICE.
+//   - Barra de herramientas: mes (en línea) o filtro de mes
+//     (local), buscador, filtro de tipo y de grupo, contador.
+//   - Izquierda: lista de demos. Doble clic = descargar si hace
+//     falta y lanzar en VICE.
+//   - Derecha: ficha de la demo seleccionada con captura (en
+//     línea), datos, créditos, botones de lanzar/descargar/ficha
+//     web y lista de ficheros o enlaces de descarga.
+//   - Barra de estado abajo: qué está pasando y errores claros.
+
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+
+namespace ExploradorCSDb;
+
+public class VentanaPrincipal : Window
+{
+    // ---------- Colores ----------
+    private static readonly IBrush Fondo = Brocha("#F4F4FA");
+    private static readonly IBrush Tarjeta = Brocha("#FFFFFF");
+    private static readonly IBrush Texto = Brocha("#14142B");
+    private static readonly IBrush Secundario = Brocha("#5A5A7A");
+    private static readonly IBrush Borde = Brocha("#D8D8EA");
+    private static readonly IBrush Cabecera = Brocha("#23235F");
+    private static readonly IBrush Acento = Brocha("#4040C0");
+    private static readonly IBrush Verde = Brocha("#1E8E4F");
+    private static readonly IBrush Rojo = Brocha("#C0392B");
+
+    private static SolidColorBrush Brocha(string hex)
+        => new SolidColorBrush(Color.Parse(hex));
+
+    // ---------- Estado ----------
+    private readonly Ajustes _ajustes = Ajustes.Cargar();
+    private readonly ClienteCsdb _cliente;
+    private readonly ViceLanzador _lanzador;
+    private List<Demo> _demos = new List<Demo>();       // cargadas (mes o local)
+    private Demo? _seleccionada;
+    private bool _ocupado;                              // descargando/lanzando
+    private bool _actualizandoFiltros;                  // evita bucles de combos
+
+    // ---------- Controles ----------
+    // El texto de estos botones va en un TextBlock blanco propio,
+    // no como cadena: el tema Fluent recolorea el texto-cadena al
+    // pulsar/enfocar (negro sobre fondo oscuro, ilegible) y ni
+    // los estilos de estado lo impedían en macOS. Un TextBlock
+    // con su Foreground fijado no lo toca el tema.
+    private static TextBlock TextoBoton(string texto) => new TextBlock
+    {
+        Text = texto, Foreground = Brushes.White,
+    };
+
+    private readonly Button _botonEnLinea =
+        new Button { Content = TextoBoton("En línea (CSDb)") };
+    private readonly Button _botonLocal =
+        new Button { Content = TextoBoton("Carpeta local") };
+    private readonly ComboBox _comboMes = new ComboBox { MinWidth = 210 };
+    private readonly Button _botonActualizar = new Button { Content = "Actualizar catálogo" };
+    private readonly TextBox _buscador = new TextBox
+    {
+        Watermark = "Buscar por nombre o grupo…", MinWidth = 220,
+    };
+    private readonly ComboBox _comboTipo = new ComboBox { MinWidth = 170 };
+    private readonly ComboBox _comboGrupo = new ComboBox { MinWidth = 190 };
+    private readonly ComboBox _comboMesFiltro = new ComboBox { MinWidth = 170 };
+    private readonly TextBlock _contador = new TextBlock
+    {
+        Foreground = Secundario, VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly ListBox _lista = new ListBox();
+    private readonly StackPanel _detalle = new StackPanel { Spacing = 8 };
+    private readonly TextBlock _estado = new TextBlock
+    {
+        TextWrapping = TextWrapping.Wrap, FontSize = 13,
+    };
+
+    public VentanaPrincipal()
+    {
+        _cliente = new ClienteCsdb(_ajustes);
+        _lanzador = new ViceLanzador(_ajustes);
+
+        // Estilos de los botones de la cabecera oscura y del botón
+        // verde de lanzar. Sin esto, el tema Fluent pone el texto
+        // en negro al pulsar/enfocar el botón y el nombre deja de
+        // leerse sobre el fondo oscuro (visto el
+        // 2026-12-27 con el botón «Carpeta…»). El texto va blanco
+        // en todos los estados: normal, ratón encima, pulsado,
+        // enfocado y desactivado.
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brocha("#3A3A7A")),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera")
+                                   .Class("activo"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Acento),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera")
+                                   .Class(":pointerover"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brocha("#46469A")),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera")
+                                   .Class(":pressed"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brocha("#5555C8")),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera")
+                                   .Class(":focus"))
+        {
+            Setters =
+            {
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("cabecera")
+                                   .Class(":disabled"))
+        {
+            Setters =
+            {
+                new Setter(Button.ForegroundProperty, Brocha("#B9B9E8")),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("lanzar"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Verde),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("lanzar")
+                                   .Class(":pointerover"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brocha("#25A85E")),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        Styles.Add(new Style(x => x.OfType<Button>().Class("lanzar")
+                                   .Class(":pressed"))
+        {
+            Setters =
+            {
+                new Setter(Button.BackgroundProperty, Brocha("#177245")),
+                new Setter(Button.ForegroundProperty, Brushes.White),
+            },
+        });
+        _botonEnLinea.Classes.Add("cabecera");
+        _botonLocal.Classes.Add("cabecera");
+
+        Title = "Explorador CSDb — demos C64";
+        // Icono de la ventana: logo oficial de CSDb sobre el azul
+        // de la app (icono/icono.png, ver generar-icono.py).
+        Icon = new WindowIcon(AssetLoader.Open(
+            new Uri("avares://ExploradorCSDb/icono/icono.png")));
+        Width = 1180;
+        Height = 780;
+        MinWidth = 920;
+        MinHeight = 580;
+        Background = Fondo;
+
+        Content = ConstruirDiseno();
+        ConectarEventos();
+        RellenarMeses();
+
+        // Opciones de arranque por línea de comandos (pruebas y
+        // accesos directos): --carpeta, --mes, --demo.
+        if (OpcionesArranque.Carpeta != null)
+        {
+            _ajustes.Fuente = "local";
+            _ajustes.CarpetaLocal = OpcionesArranque.Carpeta;
+        }
+        if (OpcionesArranque.Mes != null) _ajustes.Mes = OpcionesArranque.Mes;
+        if (_ajustes.Mes.Length == 0)
+            _ajustes.Mes = DateTime.Now.ToString("yyyy-MM");
+        SeleccionarMesEnCombo(_ajustes.Mes);
+        ActualizarBotonesFuente();
+
+        Opened += async (_, _) => await CargarFuenteAsync(forzarRed: false);
+    }
+
+    // ---------- Construcción del diseño ----------
+
+    private Control ConstruirDiseno()
+    {
+        var raiz = new DockPanel();
+
+        // Cabecera.
+        var cabecera = new Border
+        {
+            Background = Cabecera,
+            Padding = new Thickness(16, 10),
+            Child = ConstruirCabecera(),
+        };
+        DockPanel.SetDock(cabecera, Dock.Top);
+        raiz.Children.Add(cabecera);
+
+        // Barra de herramientas.
+        var herramientas = new Border
+        {
+            Background = Tarjeta,
+            BorderBrush = Borde,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 8),
+            Child = ConstruirHerramientas(),
+        };
+        DockPanel.SetDock(herramientas, Dock.Top);
+        raiz.Children.Add(herramientas);
+
+        // Barra de estado.
+        var estado = new Border
+        {
+            Background = Tarjeta,
+            BorderBrush = Borde,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(12, 7),
+            Child = _estado,
+        };
+        DockPanel.SetDock(estado, Dock.Bottom);
+        raiz.Children.Add(estado);
+
+        // Cuerpo: lista a la izquierda, ficha a la derecha.
+        var cuerpo = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("430,*"),
+            Margin = new Thickness(12),
+        };
+        _lista.Background = Tarjeta;
+        _lista.BorderBrush = Borde;
+        _lista.BorderThickness = new Thickness(1);
+        _lista.ItemTemplate = new FuncDataTemplate<Demo>((demo, _) =>
+        {
+            // Al reciclar filas Avalonia puede pedir la plantilla
+            // con null: se devuelve un control vacío.
+            if (demo == null) return new TextBlock();
+            var fila = new StackPanel { Margin = new Thickness(6, 4) };
+            fila.Children.Add(new TextBlock
+            {
+                Text = demo.TextoTitulo, FontSize = 14,
+                FontWeight = FontWeight.SemiBold, Foreground = Texto,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            fila.Children.Add(new TextBlock
+            {
+                Text = demo.TextoSubtitulo, FontSize = 12,
+                Foreground = Secundario,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            return fila;
+        });
+        Grid.SetColumn(_lista, 0);
+        cuerpo.Children.Add(_lista);
+
+        var ficha = new Border
+        {
+            Background = Tarjeta,
+            BorderBrush = Borde,
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(12, 0, 0, 0),
+            Padding = new Thickness(16),
+            Child = new ScrollViewer { Content = _detalle },
+        };
+        Grid.SetColumn(ficha, 1);
+        cuerpo.Children.Add(ficha);
+        raiz.Children.Add(cuerpo);
+
+        MostrarDetalleVacio();
+        return raiz;
+    }
+
+    private Control ConstruirCabecera()
+    {
+        var panel = new DockPanel();
+
+        var titulos = new StackPanel();
+        titulos.Children.Add(new TextBlock
+        {
+            Text = "Explorador CSDb", FontSize = 20,
+            FontWeight = FontWeight.Bold, Foreground = Brushes.White,
+        });
+        titulos.Children.Add(new TextBlock
+        {
+            Text = "Demos C64 de csdb.dk · doble clic para lanzar en VICE",
+            FontSize = 12, Foreground = Brocha("#B9B9E8"),
+        });
+        panel.Children.Add(titulos);
+
+        var botones = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var botonCarpeta = BotonCabecera("Carpeta…");
+        botonCarpeta.Click += async (_, _) => await ElegirCarpetaLocalAsync();
+        var botonCache = BotonCabecera("Caché…");
+        botonCache.Click += (_, _) => MostrarMenuCache(botonCache);
+        var botonVice = BotonCabecera("VICE…");
+        botonVice.Click += (_, _) => MostrarMenuVice(botonVice);
+
+        botones.Children.Add(_botonEnLinea);
+        botones.Children.Add(_botonLocal);
+        botones.Children.Add(botonCarpeta);
+        botones.Children.Add(botonCache);
+        botones.Children.Add(botonVice);
+        DockPanel.SetDock(botones, Dock.Right);
+        panel.Children.Add(botones);
+        return panel;
+    }
+
+    // Botón de la cabecera oscura: fondo azulado y texto blanco,
+    // para que se lea sobre el azul del C64.
+    private static Button BotonCabecera(string texto)
+    {
+        // Los colores van por la clase «cabecera» (ver estilos en
+        // el constructor), no como valores locales, para que el
+        // texto siga blanco también al pulsar el botón.
+        var boton = new Button { Content = TextoBoton(texto) };
+        boton.Classes.Add("cabecera");
+        return boton;
+    }
+
+    private Control ConstruirHerramientas()
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+        };
+        panel.Children.Add(_comboMes);        // mes en línea
+        panel.Children.Add(_botonActualizar); // recargar catálogo
+        panel.Children.Add(_comboMesFiltro);  // filtro de mes en local
+        panel.Children.Add(_buscador);
+        panel.Children.Add(_comboTipo);
+        panel.Children.Add(_comboGrupo);
+        panel.Children.Add(_contador);
+        return panel;
+    }
+
+    private void ConectarEventos()
+    {
+        _botonEnLinea.Click += async (_, _) =>
+        {
+            _ajustes.Fuente = "enlinea";
+            _ajustes.Guardar();
+            ActualizarBotonesFuente();
+            await CargarFuenteAsync(forzarRed: false);
+        };
+        _botonLocal.Click += async (_, _) =>
+        {
+            _ajustes.Fuente = "local";
+            _ajustes.Guardar();
+            ActualizarBotonesFuente();
+            await CargarFuenteAsync(forzarRed: false);
+        };
+        _comboMes.SelectionChanged += async (_, _) =>
+        {
+            if (_actualizandoFiltros) return;
+            string? mes = MesDelCombo();
+            if (mes == null || mes == _ajustes.Mes && _demos.Count > 0) return;
+            _ajustes.Mes = mes;
+            _ajustes.Guardar();
+            if (_ajustes.Fuente == "enlinea")
+                await CargarFuenteAsync(forzarRed: false);
+        };
+        _botonActualizar.Click += async (_, _) =>
+            await CargarFuenteAsync(forzarRed: true);
+        _buscador.TextChanged += (_, _) => AplicarFiltros();
+        _comboTipo.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
+        _comboGrupo.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
+        _comboMesFiltro.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
+        _lista.SelectionChanged += async (_, _) =>
+        {
+            if (_lista.SelectedItem is Demo demo)
+                await SeleccionarAsync(demo);
+        };
+        _lista.DoubleTapped += async (_, _) =>
+        {
+            if (_lista.SelectedItem is Demo demo)
+                await LanzarAsync(demo, null);
+        };
+        _lista.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter && _lista.SelectedItem is Demo demo)
+                await LanzarAsync(demo, null);
+        };
+    }
+
+    // ---------- Fuente de datos ----------
+
+    private void ActualizarBotonesFuente()
+    {
+        bool enLinea = _ajustes.Fuente == "enlinea";
+        // La fuente activa se marca con la clase «activo» (fondo
+        // de acento); los colores salen de los estilos para que
+        // el texto no se vuelva negro al pulsar.
+        _botonEnLinea.Classes.Set("activo", enLinea);
+        _botonLocal.Classes.Set("activo", !enLinea);
+        _comboMes.IsVisible = enLinea;
+        _botonActualizar.IsVisible = enLinea;
+        _comboMesFiltro.IsVisible = !enLinea;
+    }
+
+    // Carga las demos según la fuente. En línea: primero la caché
+    // del mes (instantáneo y sin red); si no hay o se fuerza, una
+    // petición a CSDb. En local: escaneo de la carpeta.
+    private async Task CargarFuenteAsync(bool forzarRed)
+    {
+        if (_ajustes.Fuente == "local")
+        {
+            if (_ajustes.CarpetaLocal.Length == 0 ||
+                !Directory.Exists(_ajustes.CarpetaLocal))
+            {
+                _demos = new List<Demo>();
+                RefrescarLista();
+                MostrarDetalleVacio();
+                Estado("Elige tu carpeta CSDB con el botón «Carpeta…» " +
+                       "para navegar la colección local sin red.");
+                return;
+            }
+            Estado("Escaneando " + _ajustes.CarpetaLocal + " …");
+            string carpeta = _ajustes.CarpetaLocal;
+            _demos = await Task.Run(() => ColeccionLocal.Escanear(carpeta));
+            RefrescarLista();
+            Estado(_demos.Count + " demos en la colección local (" +
+                   ColeccionLocal.NormalizarRaiz(carpeta) + ").");
+            SeleccionarDemoArranque();
+            return;
+        }
+
+        // En línea.
+        string mes = _ajustes.Mes;
+        var cache = _cliente.CatalogoEnCache(mes);
+        if (cache != null && !forzarRed)
+        {
+            _demos = cache.Value.Demos;
+            RefrescarLista();
+            Estado("Catálogo de " + Formato.NombreMes(mes) + " desde la caché " +
+                   "(bajado el " + cache.Value.FechaDescarga + "). " +
+                   "«Actualizar catálogo» lo vuelve a pedir a CSDb.");
+            SeleccionarDemoArranque();
+            return;
+        }
+        try
+        {
+            Estado("Pidiendo a CSDb el catálogo de " + Formato.NombreMes(mes) + " …");
+            _demos = await _cliente.DescargarCatalogoAsync(mes);
+            RefrescarLista();
+            Estado(_demos.Count + " demos de " + Formato.NombreMes(mes) +
+                   " en CSDb. Selecciona una para ver su ficha; " +
+                   "doble clic la descarga y la lanza en VICE.");
+            SeleccionarDemoArranque();
+        }
+        catch (CsdbException ex)
+        {
+            if (cache != null)
+            {
+                _demos = cache.Value.Demos;
+                RefrescarLista();
+            }
+            EstadoError(ex.Message);
+        }
+    }
+
+    // Si se pidió una demo concreta al arrancar (--demo id), la marca.
+    private void SeleccionarDemoArranque()
+    {
+        if (OpcionesArranque.DemoId == null) return;
+        var demo = _demos.FirstOrDefault(d => d.IdCsdb == OpcionesArranque.DemoId);
+        if (demo != null)
+        {
+            _lista.SelectedItem = demo;
+            _lista.ScrollIntoView(demo);
+        }
+        OpcionesArranque.DemoId = null; // solo la primera vez
+    }
+
+    // ---------- Filtros y lista ----------
+
+    private void RellenarMeses()
+    {
+        var meses = new List<string>();
+        var fecha = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+        var limite = new DateTime(2015, 1, 1);
+        while (fecha >= limite)
+        {
+            string mes = fecha.ToString("yyyy-MM");
+            meses.Add(mes + " · " + Formato.NombreMes(mes));
+            fecha = fecha.AddMonths(-1);
+        }
+        _actualizandoFiltros = true;
+        _comboMes.ItemsSource = meses;
+        _actualizandoFiltros = false;
+    }
+
+    private void SeleccionarMesEnCombo(string mes)
+    {
+        _actualizandoFiltros = true;
+        if (_comboMes.ItemsSource is List<string> meses)
+            _comboMes.SelectedItem = meses.FirstOrDefault(
+                m => m.StartsWith(mes, StringComparison.Ordinal));
+        _actualizandoFiltros = false;
+    }
+
+    private string? MesDelCombo() =>
+        _comboMes.SelectedItem is string texto && texto.Length >= 7
+            ? texto.Substring(0, 7)
+            : null;
+
+    // Reconstruye los combos de filtro desde las demos cargadas y
+    // aplica los filtros a la lista.
+    private void RefrescarLista()
+    {
+        _actualizandoFiltros = true;
+        _comboTipo.ItemsSource = new List<string> { "Todos los tipos" }
+            .Concat(_demos.Select(d => d.Tipo).Distinct()
+                .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)).ToList();
+        _comboTipo.SelectedIndex = 0;
+        _comboGrupo.ItemsSource = new List<string> { "Todos los grupos" }
+            .Concat(_demos.Select(d => d.Grupo).Where(g => g.Length > 0)
+                .Distinct().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)).ToList();
+        _comboGrupo.SelectedIndex = 0;
+        _comboMesFiltro.ItemsSource = new List<string> { "Todos los meses" }
+            .Concat(_demos.Select(d => d.Mes).Distinct()
+                .OrderByDescending(m => m, StringComparer.Ordinal)).ToList();
+        _comboMesFiltro.SelectedIndex = 0;
+        _actualizandoFiltros = false;
+        AplicarFiltros();
+    }
+
+    private void AplicarFiltros()
+    {
+        string busqueda = (_buscador.Text ?? "").Trim();
+        string tipo = _comboTipo.SelectedItem as string ?? "Todos los tipos";
+        string grupo = _comboGrupo.SelectedItem as string ?? "Todos los grupos";
+        string mesFiltro = _comboMesFiltro.SelectedItem as string ?? "Todos los meses";
+
+        var filtradas = _demos.Where(d =>
+            (tipo == "Todos los tipos" || d.Tipo == tipo) &&
+            (grupo == "Todos los grupos" || d.Grupo == grupo) &&
+            (_ajustes.Fuente == "enlinea" ||
+             mesFiltro == "Todos los meses" || d.Mes == mesFiltro) &&
+            (busqueda.Length == 0 ||
+             d.Nombre.Contains(busqueda, StringComparison.OrdinalIgnoreCase) ||
+             d.Grupo.Contains(busqueda, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        _lista.ItemsSource = filtradas;
+        _contador.Text = filtradas.Count + " de " + _demos.Count + " demos";
+        if (filtradas.Count > 0 && _seleccionada == null)
+            _lista.SelectedIndex = 0;
+    }
+
+    // ---------- Ficha de la demo seleccionada ----------
+
+    private async Task SeleccionarAsync(Demo demo)
+    {
+        _seleccionada = demo;
+        MostrarDetalle(demo);
+
+        // En línea, la ficha se pide al seleccionar (caché primero).
+        // Si falla la red, la ficha básica del catálogo sigue visible.
+        if (_ajustes.Fuente == "enlinea" && !demo.FichaCargada)
+        {
+            try
+            {
+                Estado("Pidiendo la ficha de «" + demo.Nombre + "» a CSDb …");
+                bool deRed = await _cliente.CargarFichaAsync(demo);
+                if (_seleccionada != demo) return;
+                MostrarDetalle(demo);
+                Estado(deRed
+                    ? "Ficha de «" + demo.Nombre + "» bajada de CSDb y cacheada."
+                    : "Ficha de «" + demo.Nombre + "» desde la caché.");
+            }
+            catch (CsdbException ex)
+            {
+                if (_seleccionada == demo) EstadoError(ex.Message);
+                return;
+            }
+        }
+
+        // Captura de pantalla, si la ficha la trae.
+        if (_ajustes.Fuente == "enlinea" && demo.UrlCaptura != null &&
+            demo.RutaCaptura == null)
+        {
+            try
+            {
+                await _cliente.ObtenerCapturaAsync(demo);
+                if (_seleccionada == demo) MostrarDetalle(demo);
+            }
+            catch (CsdbException)
+            {
+                // Sin captura no pasa nada: la ficha sigue completa.
+            }
+        }
+    }
+
+    private void MostrarDetalleVacio()
+    {
+        _detalle.Children.Clear();
+        _detalle.Children.Add(new TextBlock
+        {
+            Text = "Selecciona una demo de la lista para ver su ficha.\n\n" +
+                   "En línea: navegas el catálogo de CSDb por meses sin " +
+                   "descargar nada; la demo se baja a la caché local solo " +
+                   "cuando la lanzas (o con «Descargar sin lanzar»).\n\n" +
+                   "Carpeta local: apuntas la app a tu carpeta CSDB y " +
+                   "navegas esa colección sin red.",
+            Foreground = Secundario, TextWrapping = TextWrapping.Wrap,
+            FontSize = 14, LineHeight = 21,
+        });
+    }
+
+    private void MostrarDetalle(Demo demo)
+    {
+        _detalle.Children.Clear();
+
+        // Captura de pantalla si ya está en caché.
+        if (demo.RutaCaptura != null && File.Exists(demo.RutaCaptura))
+        {
+            try
+            {
+                using var flujo = File.OpenRead(demo.RutaCaptura);
+                _detalle.Children.Add(new Image
+                {
+                    Source = new Bitmap(flujo),
+                    Width = 384, Height = 272,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                });
+            }
+            catch
+            {
+                // Captura ilegible: se omite.
+            }
+        }
+
+        _detalle.Children.Add(new TextBlock
+        {
+            Text = demo.Nombre, FontSize = 22,
+            FontWeight = FontWeight.Bold, Foreground = Texto,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (demo.Grupo.Length > 0)
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = demo.Grupo, FontSize = 15, Foreground = Acento,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        _detalle.Children.Add(new TextBlock
+        {
+            Text = demo.Tipo + "  ·  " + demo.Fecha +
+                   (demo.IdCsdb.HasValue ? "  ·  CSDb #" + demo.IdCsdb.Value : ""),
+            Foreground = Secundario, FontSize = 13,
+        });
+        if (!string.IsNullOrEmpty(demo.Evento))
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = "Publicada en " + demo.Evento +
+                       (!string.IsNullOrEmpty(demo.Puesto)
+                           ? " · " + demo.Puesto : ""),
+                Foreground = Secundario, FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        if (demo.Creditos.Count > 0)
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = string.Join("   ·   ", demo.Creditos),
+                Foreground = Secundario, FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+        // Botones de acción.
+        var acciones = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Margin = new Thickness(0, 6, 0, 2),
+        };
+        var botonLanzar = new Button
+        {
+            Content = new TextBlock
+            {
+                Text = "▶  Lanzar en VICE", Foreground = Brushes.White,
+                FontWeight = FontWeight.SemiBold,
+            },
+            Padding = new Thickness(14, 8),
+        };
+        botonLanzar.Classes.Add("lanzar"); // verde, texto siempre blanco
+        botonLanzar.Click += async (_, _) => await LanzarAsync(demo, null);
+        acciones.Children.Add(botonLanzar);
+
+        if (_ajustes.Fuente == "enlinea" && !demo.Descargada)
+        {
+            var botonDescargar = new Button
+            {
+                Content = "Descargar sin lanzar",
+                Padding = new Thickness(12, 8),
+            };
+            botonDescargar.Click += async (_, _) => await DescargarAsync(demo);
+            acciones.Children.Add(botonDescargar);
+        }
+        if (demo.Url.Length > 0)
+        {
+            var botonFicha = new Button
+            {
+                Content = "Ficha en CSDb ↗", Padding = new Thickness(12, 8),
+            };
+            botonFicha.Click += (_, _) => AbrirEnNavegador(demo.Url);
+            acciones.Children.Add(botonFicha);
+        }
+        _detalle.Children.Add(acciones);
+
+        // Estado en disco y ficheros / enlaces.
+        if (demo.Descargada)
+        {
+            var principal = demo.FicheroPrincipal;
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = "En disco: " + demo.CarpetaLocal +
+                       (principal != null
+                           ? "\nAl lanzar se abre: " + principal.RutaRelativa
+                           : "\nSin fichero lanzable en VICE."),
+                Foreground = Secundario, FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            _detalle.Children.Add(TituloSeccion(
+                "Ficheros (doble clic en uno lanzable lo abre en VICE)"));
+            var listaFicheros = new ListBox
+            {
+                ItemsSource = demo.Ficheros,
+                MaxHeight = 260,
+                ItemTemplate = new FuncDataTemplate<FicheroDemo>((f, _) =>
+                    f == null
+                        ? new TextBlock()
+                        : new TextBlock
+                        {
+                            Text = f.TextoLista, FontSize = 13,
+                            Foreground = f.EsLanzable ? Texto : Secundario,
+                        }),
+            };
+            listaFicheros.DoubleTapped += async (_, _) =>
+            {
+                if (listaFicheros.SelectedItem is FicheroDemo fichero)
+                {
+                    if (fichero.EsLanzable) await LanzarAsync(demo, fichero);
+                    else Estado("«" + fichero.RutaRelativa +
+                                "» no es un formato que VICE lance directamente.");
+                }
+            };
+            _detalle.Children.Add(listaFicheros);
+        }
+        else if (demo.Enlaces.Count > 0)
+        {
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = "Aún no está descargada: se bajará a la caché al lanzarla.",
+                Foreground = Secundario, FontSize = 12,
+            });
+            _detalle.Children.Add(TituloSeccion("Descargas en su ficha de CSDb"));
+            var listaEnlaces = new ListBox
+            {
+                ItemsSource = demo.Enlaces,
+                MaxHeight = 220,
+                ItemTemplate = new FuncDataTemplate<EnlaceDescarga>((e, _) =>
+                    e == null
+                        ? new TextBlock()
+                        : new TextBlock
+                        {
+                            Text = (e.EsInterno ? "↓ " : "↗ ") + e.TextoLista,
+                            FontSize = 13,
+                            Foreground = e.EsInterno ? Texto : Secundario,
+                        }),
+            };
+            listaEnlaces.DoubleTapped += (_, _) =>
+            {
+                if (listaEnlaces.SelectedItem is EnlaceDescarga enlace &&
+                    !enlace.EsInterno)
+                    AbrirEnNavegador(enlace.Url);
+            };
+            _detalle.Children.Add(listaEnlaces);
+        }
+        else if (_ajustes.Fuente == "enlinea")
+        {
+            _detalle.Children.Add(new TextBlock
+            {
+                Text = demo.FichaCargada
+                    ? "Su ficha no trae descargas internas en CSDb."
+                    : "Cargando su ficha…",
+                Foreground = Secundario, FontSize = 12,
+            });
+        }
+    }
+
+    private static TextBlock TituloSeccion(string texto) => new TextBlock
+    {
+        Text = texto, FontSize = 13, FontWeight = FontWeight.SemiBold,
+        Foreground = Texto, Margin = new Thickness(0, 8, 0, 0),
+    };
+
+    // ---------- Descargar y lanzar ----------
+
+    private async Task DescargarAsync(Demo demo)
+    {
+        if (_ocupado) return;
+        _ocupado = true;
+        try
+        {
+            await _cliente.DescargarDemoAsync(demo, Estado);
+            if (_seleccionada == demo) MostrarDetalle(demo);
+            _lista.ItemsSource = _lista.ItemsSource; // refresca «en disco»
+        }
+        catch (CsdbException ex)
+        {
+            EstadoError(ex.Message);
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    // Lanza la demo en VICE: si viene del catálogo y no está en la
+    // caché, primero la descarga. fichero concreto o el principal.
+    private async Task LanzarAsync(Demo demo, FicheroDemo? fichero)
+    {
+        if (_ocupado) return;
+        _ocupado = true;
+        try
+        {
+            if (!demo.Descargada)
+            {
+                if (_ajustes.Fuente == "local")
+                {
+                    EstadoError("«" + demo.Nombre + "» no tiene ficheros en la carpeta local.");
+                    return;
+                }
+                await _cliente.DescargarDemoAsync(demo, Estado);
+                if (_seleccionada == demo) MostrarDetalle(demo);
+            }
+
+            fichero ??= demo.FicheroPrincipal;
+            if (fichero == null)
+            {
+                EstadoError("«" + demo.Nombre +
+                            "» no trae ningún fichero lanzable en VICE " +
+                            "(.prg, .d64, .crt, .tap…).");
+                return;
+            }
+
+            string? error = _lanzador.Lanzar(demo, fichero);
+            if (error != null)
+            {
+                EstadoError(error);
+                return;
+            }
+            string vice = _lanzador.RutaVice ?? "x64sc";
+            Estado("Lanzada «" + demo.Nombre + "» en VICE: " +
+                   ViceLanzador.ComandoTexto(vice, fichero.RutaCompleta));
+        }
+        catch (CsdbException ex)
+        {
+            EstadoError(ex.Message);
+        }
+        finally
+        {
+            _ocupado = false;
+        }
+    }
+
+    private void AbrirEnNavegador(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            EstadoError("No pude abrir el navegador: " + ex.Message);
+        }
+    }
+
+    // ---------- Selectores y menús ----------
+
+    private async Task ElegirCarpetaLocalAsync()
+    {
+        var carpetas = await StorageProvider.OpenFolderPickerAsync(
+            new FolderPickerOpenOptions
+            {
+                Title = "Elige tu carpeta CSDB (la que contiene 2026-11, 2026-10…)",
+                AllowMultiple = false,
+            });
+        if (carpetas.Count == 0) return;
+        _ajustes.CarpetaLocal = carpetas[0].Path.LocalPath;
+        _ajustes.Fuente = "local";
+        _ajustes.Guardar();
+        ActualizarBotonesFuente();
+        await CargarFuenteAsync(forzarRed: false);
+    }
+
+    private void MostrarMenuCache(Button boton)
+    {
+        var menu = new MenuFlyout();
+        var elegir = new MenuItem
+        {
+            Header = "Elegir carpeta caché… (ahora: " + _ajustes.CacheEfectiva + ")",
+        };
+        elegir.Click += async (_, _) =>
+        {
+            var carpetas = await StorageProvider.OpenFolderPickerAsync(
+                new FolderPickerOpenOptions
+                {
+                    Title = "Carpeta caché para las demos descargadas",
+                    AllowMultiple = false,
+                });
+            if (carpetas.Count == 0) return;
+            _ajustes.CarpetaCache = carpetas[0].Path.LocalPath;
+            _ajustes.Guardar();
+            Estado("Caché de descargas en " + _ajustes.CacheEfectiva +
+                   ". Las demos ya bajadas a la anterior no se mueven.");
+            await CargarFuenteAsync(forzarRed: false);
+        };
+        var porDefecto = new MenuItem { Header = "Usar la caché por defecto" };
+        porDefecto.Click += async (_, _) =>
+        {
+            _ajustes.CarpetaCache = "";
+            _ajustes.Guardar();
+            Estado("Caché de descargas en " + _ajustes.CacheEfectiva + ".");
+            await CargarFuenteAsync(forzarRed: false);
+        };
+        menu.Items.Add(elegir);
+        menu.Items.Add(porDefecto);
+        menu.ShowAt(boton);
+    }
+
+    private void MostrarMenuVice(Button boton)
+    {
+        string? detectado = _lanzador.RutaVice;
+        var menu = new MenuFlyout();
+        var elegir = new MenuItem
+        {
+            Header = "Elegir ruta de VICE (x64sc)…",
+        };
+        elegir.Click += async (_, _) =>
+        {
+            var ficheros = await StorageProvider.OpenFilePickerAsync(
+                new FilePickerOpenOptions
+                {
+                    Title = "Elige el ejecutable x64sc de VICE",
+                    AllowMultiple = false,
+                });
+            if (ficheros.Count == 0) return;
+            _ajustes.RutaVice = ficheros[0].Path.LocalPath;
+            _ajustes.Guardar();
+            // Confirmar al momento si de esa ruta sale un VICE
+            // usable (en macOS se elige el paquete x64sc.app y el
+            // ejecutable va dentro), para no descubrirlo al lanzar.
+            string? resuelto = _lanzador.RutaVice;
+            Estado(resuelto != null
+                ? "VICE manual: " + resuelto
+                : "Ojo: en «" + _ajustes.RutaVice +
+                  "» no hay ningún x64sc ejecutable. Elige el " +
+                  "ejecutable x64sc o su paquete x64sc.app.");
+        };
+        var automatico = new MenuItem
+        {
+            Header = "Usar autodetección" +
+                     (detectado != null ? " (ahora: " + detectado + ")" : " (no encontrado)"),
+        };
+        automatico.Click += (_, _) =>
+        {
+            _ajustes.RutaVice = "";
+            _ajustes.Guardar();
+            string? ruta = _lanzador.RutaVice;
+            Estado(ruta != null
+                ? "VICE autodetectado: " + ruta
+                : "VICE no encontrado en el PATH ni en las rutas típicas. " +
+                  "Indica su ruta con «VICE…».");
+        };
+        menu.Items.Add(elegir);
+        menu.Items.Add(automatico);
+        menu.ShowAt(boton);
+    }
+
+    // ---------- Barra de estado ----------
+
+    private void Estado(string mensaje)
+    {
+        _estado.Text = mensaje;
+        _estado.Foreground = Texto;
+    }
+
+    private void EstadoError(string mensaje)
+    {
+        _estado.Text = mensaje;
+        _estado.Foreground = Rojo;
+    }
+}

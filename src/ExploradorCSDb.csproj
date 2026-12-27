@@ -1,0 +1,59 @@
+<!--
+  Proyecto del Explorador CSDb: app de escritorio multiplataforma
+  para navegar las demos C64 de csdb.dk y lanzarlas en VICE.
+
+  Se compila con .NET 8 y Avalonia (interfaz gráfica en C# sin
+  XAML, todo en código). La publicación genera un único ejecutable
+  autocontenido por plataforma: no hace falta instalar .NET.
+
+  Comandos de publicación (ver README.md de la carpeta superior):
+    dotnet publish -c Release -r win-x64 (autocontenido, ver README)
+    dotnet publish -c Release -r linux-x64 (ídem)
+    dotnet publish -c Release -r osx-arm64 (ídem)
+    dotnet publish -c Release -r osx-x64 (ídem)
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- WinExe: aplicación de ventana, sin consola negra en Windows.
+         En Linux y macOS el modo autoprueba sí imprime por consola;
+         en Windows solo se ve el código de salida (0 bien, 1 mal). -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ExploradorCSDb</AssemblyName>
+    <RootNamespace>ExploradorCSDb</RootNamespace>
+    <!-- Datos del ejecutable (Propiedades > Detalles en Windows).
+         Solo la firma pública, ningún dato personal. -->
+    <Product>Explorador CSDb</Product>
+    <Description>Explorador de demos C64 de CSDb con lanzamiento en VICE</Description>
+    <Company>LencioAsimov</Company>
+    <Version>1.0.0</Version>
+    <!-- Sin símbolos de depuración: binario más pequeño y sin rutas
+         de compilación incrustadas. -->
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <!-- Compilación determinista: el binario no lleva marcas de la
+         máquina donde se compiló. -->
+    <Deterministic>true</Deterministic>
+    <!-- Icono del .exe en Windows (logo oficial de CSDb sobre el
+         azul de la app; generado con ../generar-icono.py). En
+         macOS el icono va en el paquete .app (AppIcon.icns) y en
+         la ventana lo pone VentanaPrincipal desde icono.png. -->
+    <ApplicationIcon>icono\icono.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Icono PNG incrustado para la ventana (Avalonia). -->
+    <AvaloniaResource Include="icono\icono.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Avalonia: la librería de interfaz. Desktop trae el arranque
+         para Windows/Linux/macOS y Themes.Fluent el aspecto moderno. -->
+    <PackageReference Include="Avalonia" Version="11.3.0" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.0" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.0" />
+  </ItemGroup>
+
+</Project>

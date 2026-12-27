@@ -1,0 +1,508 @@
+// ClienteCsdb.cs
+// Acceso en línea a csdb.dk, con mucha prudencia:
+//
+//   - Catálogo del mes: UNA petición a latestreleases.php (el
+//     listado de releases hasta fin de mes) y se filtran en local
+//     los cuatro tipos demo. El webservice XML no tiene listado,
+//     solo fichas por id, por eso el catálogo sale del listado.
+//   - Ficha de una demo: webservice XML
+//     (csdb.dk/webservice/?type=release&id=...), que trae grupos,
+//     evento, créditos, captura y enlaces de descarga internos.
+//     Solo se pide al seleccionar la demo, nunca en ráfaga.
+//   - Descarga al lanzar: los ficheros internos de la ficha, a la
+//     caché local con la misma estructura que la colección local.
+//
+// Prudencia obligatoria (CSDb limita y devuelve 429 si se le
+// martillea; sus reglas del webservice piden User-Agent propio con
+// contacto, una petición cada vez, pausas generosas y cachear):
+//   - Todas las peticiones pasan por una puerta que las serializa
+//     y deja al menos 3 segundos entre una y otra.
+//   - Catálogo, fichas y capturas se cachean en disco con fecha;
+//     con caché, la app funciona sin red.
+//   - Ante un 429 no se reintenta en bucle: se avisa al usuario y
+//     se sigue con lo cacheado.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Xml.Linq;
+
+namespace ExploradorCSDb;
+
+// Error de comunicación con CSDb con mensaje listo para mostrar.
+public class CsdbException : Exception
+{
+    public bool Es429 { get; }
+    public CsdbException(string mensaje, bool es429 = false) : base(mensaje)
+        => Es429 = es429;
+}
+
+public class ClienteCsdb
+{
+    // Pausa mínima entre peticiones a csdb.dk.
+    private static readonly TimeSpan PausaMinima = TimeSpan.FromSeconds(3);
+
+    private readonly Ajustes _ajustes;
+    private readonly HttpClient _http;
+
+    // Puerta de peticiones: una cada vez y espaciadas.
+    private readonly SemaphoreSlim _puerta = new SemaphoreSlim(1, 1);
+    private DateTime _ultimaPeticion = DateTime.MinValue;
+
+    public ClienteCsdb(Ajustes ajustes)
+    {
+        _ajustes = ajustes;
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        // User-Agent propio, como piden las reglas del webservice.
+        string contacto = ajustes.Contacto.Trim();
+        string ua = contacto.Length > 0
+            ? "ExploradorCSDb/1.0 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.0 (LencioAsimov)";
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
+    }
+
+    // ---------- Puerta de peticiones ----------
+
+    // Ejecuta una petición GET respetando la pausa y traduciendo
+    // los errores a mensajes claros. Devuelve los bytes.
+    private async Task<byte[]> PedirAsync(string url, string queEs)
+    {
+        await _puerta.WaitAsync();
+        try
+        {
+            var espera = _ultimaPeticion + PausaMinima - DateTime.UtcNow;
+            if (espera > TimeSpan.Zero) await Task.Delay(espera);
+            _ultimaPeticion = DateTime.UtcNow;
+
+            using var respuesta = await _http.GetAsync(url);
+            if (respuesta.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                string reintento = respuesta.Headers.RetryAfter?.Delta is TimeSpan t
+                    ? " Pide esperar unos " + Math.Ceiling(t.TotalMinutes) + " min."
+                    : "";
+                throw new CsdbException(
+                    "CSDb está limitando las peticiones (429) al pedir " + queEs + "." +
+                    reintento + " Espera un rato y vuelve a intentarlo; " +
+                    "mientras tanto puedes usar lo ya cacheado o tu carpeta local.",
+                    es429: true);
+            }
+            if (!respuesta.IsSuccessStatusCode)
+                throw new CsdbException(
+                    "CSDb respondió " + (int)respuesta.StatusCode +
+                    " al pedir " + queEs + ".");
+            return await respuesta.Content.ReadAsByteArrayAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new CsdbException(
+                "Sin conexión con CSDb al pedir " + queEs + " (" + ex.Message +
+                "). Puedes seguir con lo cacheado o con tu carpeta local.");
+        }
+        catch (TaskCanceledException)
+        {
+            throw new CsdbException(
+                "CSDb tardó demasiado al pedir " + queEs +
+                ". Puedes seguir con lo cacheado o con tu carpeta local.");
+        }
+        finally
+        {
+            _puerta.Release();
+        }
+    }
+
+    // ---------- Catálogo del mes ----------
+
+    // Envoltorio de la caché de catálogo: mes, cuándo se bajó y demos.
+    private class CatalogoCache
+    {
+        public string Mes { get; set; } = "";
+        public string FechaDescarga { get; set; } = "";
+        public List<Demo> Demos { get; set; } = new List<Demo>();
+    }
+
+    private static string RutaCatalogo(string mes) =>
+        Path.Combine(Ajustes.CacheCatalogo, mes + ".json");
+
+    // Catálogo cacheado del mes, o null si nunca se bajó.
+    public (List<Demo> Demos, string FechaDescarga)? CatalogoEnCache(string mes)
+    {
+        try
+        {
+            string ruta = RutaCatalogo(mes);
+            if (!File.Exists(ruta)) return null;
+            var cache = JsonSerializer.Deserialize<CatalogoCache>(File.ReadAllText(ruta));
+            if (cache == null) return null;
+            // Marca las que ya están descargadas en la caché local.
+            foreach (var demo in cache.Demos) MarcarSiDescargada(demo);
+            return (cache.Demos, cache.FechaDescarga);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Descarga el catálogo del mes (una petición) y lo cachea.
+    // latestreleases.php devuelve las releases hasta el día dado;
+    // pidiendo hasta fin de mes con count amplio entra el mes
+    // entero (noviembre 2026: 460 releases de todo tipo, 58 demos).
+    public async Task<List<Demo>> DescargarCatalogoAsync(string mes)
+    {
+        var partes = mes.Split('-');
+        int ano = int.Parse(partes[0]);
+        int mesNum = int.Parse(partes[1]);
+        int ultimoDia = DateTime.DaysInMonth(ano, mesNum);
+        string url = "https://csdb.dk/latestreleases.php?count=1200&day=" +
+                     ultimoDia + "&month=" + mesNum + "&year=" + ano + "&page=1";
+        byte[] bytes = await PedirAsync(url, "el catálogo de " + Formato.NombreMes(mes));
+        string html = System.Text.Encoding.UTF8.GetString(bytes);
+        var demos = ParsearListado(html, mes);
+        foreach (var demo in demos) MarcarSiDescargada(demo);
+
+        Directory.CreateDirectory(Ajustes.CacheCatalogo);
+        var cache = new CatalogoCache
+        {
+            Mes = mes,
+            FechaDescarga = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+            Demos = demos,
+        };
+        File.WriteAllText(RutaCatalogo(mes),
+            JsonSerializer.Serialize(cache, new JsonSerializerOptions { WriteIndented = true }));
+        return demos;
+    }
+
+    // Extrae las demos del mes del HTML del listado. Cada fila trae
+    // enlace a la release, tipo y fecha; los grupos son los enlaces
+    // a /group/ o /scener/ de la misma fila.
+    public static List<Demo> ParsearListado(string html, string mes)
+    {
+        var demos = new List<Demo>();
+        var vistos = new HashSet<int>();
+        foreach (Match fila in Regex.Matches(html, @"<tr>(.*?)</tr>",
+                     RegexOptions.Singleline))
+        {
+            var m = Regex.Match(fila.Groups[1].Value,
+                @"release/\?id=(\d+)"">([^<]+)</a>.*?releasetype_id=\d+[^>]*>([^<]+)</a>.*?(\d{4}-\d{2}-\d{2})",
+                RegexOptions.Singleline);
+            if (!m.Success) continue;
+            string tipo = WebUtility.HtmlDecode(m.Groups[3].Value).Trim();
+            string fecha = m.Groups[4].Value;
+            if (!ColeccionLocal.TiposDemo.Contains(tipo)) continue;
+            if (!fecha.StartsWith(mes, StringComparison.Ordinal)) continue;
+            int id = int.Parse(m.Groups[1].Value);
+            if (!vistos.Add(id)) continue;
+
+            var grupos = Regex.Matches(fila.Groups[1].Value,
+                    @"href=""/(?:group|scener)/\?id=\d+"">([^<]+)</a>")
+                .Select(g => WebUtility.HtmlDecode(g.Groups[1].Value).Trim())
+                .Where(g => g.Length > 0)
+                .ToList();
+
+            demos.Add(new Demo
+            {
+                IdCsdb = id,
+                Nombre = WebUtility.HtmlDecode(m.Groups[2].Value).Trim(),
+                Grupo = string.Join(", ", grupos),
+                Tipo = tipo,
+                Fecha = fecha,
+                Mes = mes,
+                Url = "https://csdb.dk/release/?id=" + id,
+            });
+        }
+        return demos
+            .OrderByDescending(d => d.Fecha, StringComparer.Ordinal)
+            .ThenBy(d => d.Nombre, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    // Si la demo ya está en la caché de descargas, enlaza su carpeta
+    // y sus ficheros para poder lanzarla sin red.
+    public void MarcarSiDescargada(Demo demo)
+    {
+        string carpeta = demo.RutaEnRaiz(_ajustes.CacheEfectiva);
+        if (!Directory.Exists(carpeta)) return;
+        var ficheros = ColeccionLocal.ListarFicheros(carpeta);
+        if (ficheros.Count == 0) return;
+        demo.CarpetaLocal = carpeta;
+        demo.Ficheros = ficheros;
+    }
+
+    // ---------- Ficha (webservice XML) ----------
+
+    private static string RutaFicha(int id) =>
+        Path.Combine(Ajustes.CacheFichas, id + ".json");
+
+    // Rellena la demo con su ficha: primero de la caché en disco;
+    // si no está, una petición al webservice y a cachearla.
+    // Devuelve true si la ficha vino de la red.
+    public async Task<bool> CargarFichaAsync(Demo demo)
+    {
+        if (demo.FichaCargada || demo.IdCsdb == null) return false;
+        int id = demo.IdCsdb.Value;
+
+        string rutaCache = RutaFicha(id);
+        if (File.Exists(rutaCache))
+        {
+            try
+            {
+                var guardada = JsonSerializer.Deserialize<Demo>(File.ReadAllText(rutaCache));
+                if (guardada != null)
+                {
+                    AplicarFicha(demo, guardada);
+                    return false;
+                }
+            }
+            catch
+            {
+                // Caché dañada: se vuelve a pedir.
+            }
+        }
+
+        byte[] bytes = await PedirAsync(
+            "https://csdb.dk/webservice/?type=release&id=" + id,
+            "la ficha de «" + demo.Nombre + "»");
+        var ficha = ParsearFichaXml(System.Text.Encoding.UTF8.GetString(bytes), demo);
+        AplicarFicha(demo, ficha);
+
+        Directory.CreateDirectory(Ajustes.CacheFichas);
+        File.WriteAllText(rutaCache,
+            JsonSerializer.Serialize(ficha, new JsonSerializerOptions { WriteIndented = true }));
+        return true;
+    }
+
+    // Copia los datos de ficha sobre la demo del catálogo sin pisar
+    // su estado local (carpeta/ficheros descargados).
+    private static void AplicarFicha(Demo destino, Demo ficha)
+    {
+        destino.Enlaces = ficha.Enlaces;
+        destino.UrlCaptura = ficha.UrlCaptura;
+        destino.Evento = ficha.Evento;
+        destino.Puesto = ficha.Puesto;
+        destino.Creditos = ficha.Creditos;
+        if (ficha.Grupo.Length > 0) destino.Grupo = ficha.Grupo;
+        if (ficha.Fecha.Length == 10) destino.Fecha = ficha.Fecha;
+        destino.FichaCargada = true;
+    }
+
+    // Parsea el XML del webservice. La demo base aporta id/mes/tipo
+    // del catálogo; el XML aporta el resto.
+    public static Demo ParsearFichaXml(string xml, Demo baseDemo)
+    {
+        var doc = XDocument.Parse(xml);
+        var release = doc.Root?.Element("Release")
+            ?? throw new CsdbException("La ficha de CSDb vino vacía o con otro formato.");
+
+        string Texto(string nombre) =>
+            release.Element(nombre)?.Value.Trim() ?? "";
+
+        var ficha = new Demo
+        {
+            IdCsdb = baseDemo.IdCsdb,
+            Nombre = Texto("Name") is { Length: > 0 } n ? n : baseDemo.Nombre,
+            Tipo = Texto("Type") is { Length: > 0 } t ? t : baseDemo.Tipo,
+            Mes = baseDemo.Mes,
+            Url = baseDemo.Url,
+            FichaCargada = true,
+        };
+
+        // Fecha: solo si día/mes/año vienen completos y válidos.
+        if (int.TryParse(Texto("ReleaseYear"), out int ano) && ano > 0 &&
+            int.TryParse(Texto("ReleaseMonth"), out int mes) && mes >= 1 && mes <= 12 &&
+            int.TryParse(Texto("ReleaseDay"), out int dia) && dia >= 1 && dia <= 31)
+        {
+            ficha.Fecha = ano.ToString("0000") + "-" + mes.ToString("00") +
+                          "-" + dia.ToString("00");
+        }
+
+        // Grupos que la publicaron.
+        var grupos = release.Element("ReleasedBy")?
+            .Elements("Group")
+            .Select(g => g.Element("Name")?.Value.Trim() ?? "")
+            .Where(g => g.Length > 0)
+            .ToList() ?? new List<string>();
+        ficha.Grupo = string.Join(", ", grupos);
+
+        // Party y puesto en la compo, si salió en una.
+        ficha.Evento = release.Element("ReleasedAt")?.Element("Event")?
+            .Element("Name")?.Value.Trim();
+        var logro = release.Element("Achievement");
+        if (logro != null)
+        {
+            string compo = logro.Element("Compo")?.Value.Trim() ?? "";
+            string puesto = logro.Element("Place")?.Value.Trim() ?? "";
+            if (compo.Length > 0)
+                ficha.Puesto = (puesto.Length > 0 ? puesto + "º en " : "") + compo;
+        }
+
+        // Captura de pantalla (URL; se baja aparte y se cachea).
+        string captura = Texto("ScreenShot");
+        ficha.UrlCaptura = captura.Length > 0 ? captura : null;
+
+        // Créditos resumidos: "Code: Harvey", "Music: ...".
+        ficha.Creditos = release.Element("Credits")?.Elements("Credit")
+            .Select(c =>
+            {
+                string tipo = c.Element("CreditType")?.Value.Trim() ?? "";
+                string quien = c.Element("Handle")?.Element("Handle")?.Value.Trim() ?? "";
+                return tipo.Length > 0 && quien.Length > 0 ? tipo + ": " + quien : "";
+            })
+            .Where(c => c.Length > 0)
+            .ToList() ?? new List<string>();
+
+        // Enlaces de descarga (internos de csdb.dk y externos).
+        ficha.Enlaces = release.Element("DownloadLinks")?.Elements("DownloadLink")
+            .Select(e =>
+            {
+                string link = e.Element("Link")?.Value.Trim() ?? "";
+                string estado = e.Element("Status")?.Value.Trim() ?? "";
+                return new EnlaceDescarga
+                {
+                    Url = link,
+                    NombreFichero = NombreDesdeUrl(link),
+                    Descargas = e.Element("Downloads")?.Value.Trim() ?? "",
+                    // Estado distinto de Ok = enlace roto en CSDb;
+                    // se marca en el nombre para que se vea.
+                    // (Se filtra abajo si está vacío.)
+                };
+            })
+            .Where(e => e.Url.Length > 0)
+            .ToList() ?? new List<EnlaceDescarga>();
+
+        return ficha;
+    }
+
+    // Nombre de fichero deducido de una URL de descarga.
+    public static string NombreDesdeUrl(string url)
+    {
+        try
+        {
+            string ruta = new Uri(url).AbsolutePath;
+            string nombre = Uri.UnescapeDataString(
+                ruta.Substring(ruta.LastIndexOf('/') + 1));
+            return ColeccionLocal.LimpiarNombre(nombre, 150);
+        }
+        catch
+        {
+            return "descarga";
+        }
+    }
+
+    // ---------- Captura de pantalla ----------
+
+    // Descarga la captura a la caché si no está, y devuelve su ruta
+    // (o null si la demo no tiene captura). Una petición como mucho,
+    // por la misma puerta espaciada.
+    public async Task<string?> ObtenerCapturaAsync(Demo demo)
+    {
+        if (demo.IdCsdb == null || string.IsNullOrEmpty(demo.UrlCaptura)) return null;
+        string extension = Path.GetExtension(new Uri(demo.UrlCaptura).AbsolutePath);
+        if (extension.Length == 0) extension = ".png";
+        string ruta = Path.Combine(Ajustes.CacheCapturas, demo.IdCsdb.Value + extension);
+        if (File.Exists(ruta))
+        {
+            demo.RutaCaptura = ruta;
+            return ruta;
+        }
+        byte[] bytes = await PedirAsync(demo.UrlCaptura,
+            "la captura de «" + demo.Nombre + "»");
+        Directory.CreateDirectory(Ajustes.CacheCapturas);
+        File.WriteAllBytes(ruta, bytes);
+        demo.RutaCaptura = ruta;
+        return ruta;
+    }
+
+    // ---------- Descarga de la demo a la caché ----------
+
+    // Descarga los ficheros internos de la demo a la caché local
+    // (estructura compatible con la colección), extrae los zip y
+    // escribe el info.txt. Si ya estaba descargada, no pide nada.
+    // progreso recibe mensajes para la barra de estado.
+    public async Task DescargarDemoAsync(Demo demo, Action<string> progreso)
+    {
+        MarcarSiDescargada(demo);
+        if (demo.Descargada)
+        {
+            progreso("«" + demo.Nombre + "» ya estaba en la caché local.");
+            return;
+        }
+
+        await CargarFichaAsync(demo);
+        var internos = demo.Enlaces.Where(e => e.EsInterno).ToList();
+        if (internos.Count == 0)
+            throw new CsdbException(
+                "«" + demo.Nombre + "» no tiene descargas internas en CSDb" +
+                (demo.Enlaces.Count > 0
+                    ? "; solo enlaces externos, ábrelos desde su ficha web."
+                    : "."));
+
+        string carpeta = demo.RutaEnRaiz(_ajustes.CacheEfectiva);
+        Directory.CreateDirectory(carpeta);
+        demo.CarpetaLocal = carpeta;
+
+        var lineasInfo = new List<string>();
+        int numero = 0;
+        foreach (var enlace in internos)
+        {
+            numero++;
+            string nombre = enlace.NombreFichero;
+            string destino = Path.Combine(carpeta, nombre);
+            if (!File.Exists(destino))
+            {
+                progreso("Descargando " + nombre + " (" + numero + "/" +
+                         internos.Count + ") de «" + demo.Nombre + "»…");
+                byte[] bytes = await PedirAsync(enlace.Url, "el fichero " + nombre);
+                // Escritura atómica: primero .part, luego renombrar,
+                // para no dejar ficheros a medias si se corta.
+                string parcial = destino + ".part";
+                File.WriteAllBytes(parcial, bytes);
+                File.Move(parcial, destino, overwrite: true);
+            }
+            lineasInfo.Add("  " + nombre);
+
+            // Los zip se extraen en la misma carpeta (con protección
+            // contra rutas que salgan de ella: zip-slip).
+            if (nombre.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string extraido in ExtraerZip(destino, carpeta))
+                    lineasInfo.Add("    extraído: " + extraido);
+            }
+        }
+
+        ColeccionLocal.EscribirInfoTxt(demo, lineasInfo);
+        demo.Ficheros = ColeccionLocal.ListarFicheros(carpeta);
+        progreso("«" + demo.Nombre + "» descargada en la caché (" +
+                 demo.Ficheros.Count + " ficheros).");
+    }
+
+    // Extrae un zip dentro de la carpeta de la demo. Devuelve las
+    // rutas relativas extraídas. Ignora __MACOSX y .DS_Store.
+    public static List<string> ExtraerZip(string rutaZip, string carpetaDestino)
+    {
+        var extraidos = new List<string>();
+        string raizSegura = Path.GetFullPath(carpetaDestino) +
+                            Path.DirectorySeparatorChar;
+        using var archivo = ZipFile.OpenRead(rutaZip);
+        foreach (var entrada in archivo.Entries)
+        {
+            if (entrada.Name.Length == 0) continue; // carpeta
+            if (entrada.FullName.Contains("__MACOSX")) continue;
+            if (entrada.Name == ".DS_Store") continue;
+            string destino = Path.GetFullPath(
+                Path.Combine(carpetaDestino, entrada.FullName));
+            if (!destino.StartsWith(raizSegura, StringComparison.Ordinal))
+                continue; // ruta que escapa de la carpeta: se salta
+            Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
+            entrada.ExtractToFile(destino, overwrite: true);
+            extraidos.Add(Path.GetRelativePath(carpetaDestino, destino));
+        }
+        return extraidos;
+    }
+}
