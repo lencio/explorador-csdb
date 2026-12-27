@@ -516,7 +516,9 @@ public class VentanaPrincipal : Window
     {
         var meses = new List<string>();
         var fecha = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
-        var limite = new DateTime(2015, 1, 1);
+        // CSDb archiva la escena desde 1982 (el año del C64), así
+        // que el selector llega hasta enero de 1982: unos 540 meses.
+        var limite = new DateTime(1982, 1, 1);
         while (fecha >= limite)
         {
             string mes = fecha.ToString("yyyy-MM");

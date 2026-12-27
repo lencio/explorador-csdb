@@ -64,8 +64,8 @@ public class ClienteCsdb
         // User-Agent propio, como piden las reglas del webservice.
         string contacto = ajustes.Contacto.Trim();
         string ua = contacto.Length > 0
-            ? "ExploradorCSDb/1.0 (LencioAsimov; " + contacto + ")"
-            : "ExploradorCSDb/1.0 (LencioAsimov)";
+            ? "ExploradorCSDb/1.1 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.1 (LencioAsimov)";
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
     }
 
@@ -150,21 +150,33 @@ public class ClienteCsdb
         }
     }
 
-    // Descarga el catálogo del mes (una petición) y lo cachea.
+    // Descarga el catálogo del mes y lo cachea.
     // latestreleases.php devuelve las releases hasta el día dado;
     // pidiendo hasta fin de mes con count amplio entra el mes
     // entero (noviembre 2026: 460 releases de todo tipo, 58 demos).
+    // En los meses de la época dorada (1986-1990) puede haber más
+    // de 1200 releases de todo tipo en un solo mes, así que si el
+    // listado no llega a antes del día 1 se repite la petición
+    // con un count mayor (cada petición sigue pasando por la
+    // puerta espaciada; lo normal es una sola).
     public async Task<List<Demo>> DescargarCatalogoAsync(string mes)
     {
         var partes = mes.Split('-');
         int ano = int.Parse(partes[0]);
         int mesNum = int.Parse(partes[1]);
         int ultimoDia = DateTime.DaysInMonth(ano, mesNum);
-        string url = "https://csdb.dk/latestreleases.php?count=1200&day=" +
-                     ultimoDia + "&month=" + mesNum + "&year=" + ano + "&page=1";
-        byte[] bytes = await PedirAsync(url, "el catálogo de " + Formato.NombreMes(mes));
-        string html = System.Text.Encoding.UTF8.GetString(bytes);
-        var demos = ParsearListado(html, mes);
+        List<Demo> demos = new List<Demo>();
+        foreach (int count in new[] { 1200, 3000, 6000 })
+        {
+            string url = "https://csdb.dk/latestreleases.php?count=" + count +
+                         "&day=" + ultimoDia + "&month=" + mesNum +
+                         "&year=" + ano + "&page=1";
+            byte[] bytes = await PedirAsync(url,
+                "el catálogo de " + Formato.NombreMes(mes));
+            string html = System.Text.Encoding.UTF8.GetString(bytes);
+            demos = ParsearListado(html, mes);
+            if (ListadoCubreMes(html, mes)) break;
+        }
         foreach (var demo in demos) MarcarSiDescargada(demo);
 
         Directory.CreateDirectory(Ajustes.CacheCatalogo);
@@ -179,6 +191,19 @@ public class ClienteCsdb
         return demos;
     }
 
+    // ¿El listado llega a antes del día 1 del mes pedido? Si la
+    // fecha más antigua del listado es anterior al mes, el mes
+    // entero está dentro; si no, count se quedó corto y hay que
+    // pedir más (meses con miles de releases, años 80).
+    public static bool ListadoCubreMes(string html, string mes)
+    {
+        string inicio = mes + "-01";
+        foreach (Match fecha in Regex.Matches(html, @"\d{4}-\d{2}-\d{2}"))
+            if (string.CompareOrdinal(fecha.Value, inicio) < 0)
+                return true;
+        return false;
+    }
+
     // Extrae las demos del mes del HTML del listado. Cada fila trae
     // enlace a la release, tipo y fecha; los grupos son los enlaces
     // a /group/ o /scener/ de la misma fila.
@@ -190,11 +215,16 @@ public class ClienteCsdb
                      RegexOptions.Singleline))
         {
             var m = Regex.Match(fila.Groups[1].Value,
-                @"release/\?id=(\d+)"">([^<]+)</a>.*?releasetype_id=\d+[^>]*>([^<]+)</a>.*?(\d{4}-\d{2}-\d{2})",
+                @"release/\?id=(\d+)"">([^<]+)</a>.*?releasetype_id=\d+[^>]*>([^<]+)</a>.*?(\d{4}-\d{2}-(?:\d{2}|\?\?))",
                 RegexOptions.Singleline);
             if (!m.Success) continue;
             string tipo = WebUtility.HtmlDecode(m.Groups[3].Value).Trim();
             string fecha = m.Groups[4].Value;
+            // Demos antiguas sin día conocido ("1988-06-??"): la
+            // fecha queda como "1988-06" (el "?" no vale en nombres
+            // de carpeta en Windows y el mes sí se conoce).
+            if (fecha.EndsWith("-??", StringComparison.Ordinal))
+                fecha = fecha.Substring(0, 7);
             if (!ColeccionLocal.TiposDemo.Contains(tipo)) continue;
             if (!fecha.StartsWith(mes, StringComparison.Ordinal)) continue;
             int id = int.Parse(m.Groups[1].Value);
@@ -288,7 +318,7 @@ public class ClienteCsdb
         destino.Puesto = ficha.Puesto;
         destino.Creditos = ficha.Creditos;
         if (ficha.Grupo.Length > 0) destino.Grupo = ficha.Grupo;
-        if (ficha.Fecha.Length == 10) destino.Fecha = ficha.Fecha;
+        if (ficha.Fecha.Length >= 7) destino.Fecha = ficha.Fecha;
         destino.FichaCargada = true;
     }
 
@@ -313,13 +343,15 @@ public class ClienteCsdb
             FichaCargada = true,
         };
 
-        // Fecha: solo si día/mes/año vienen completos y válidos.
+        // Fecha: con día si viene completo; si solo hay año y mes
+        // (frecuente en demos de los 80), queda como "1988-06".
         if (int.TryParse(Texto("ReleaseYear"), out int ano) && ano > 0 &&
-            int.TryParse(Texto("ReleaseMonth"), out int mes) && mes >= 1 && mes <= 12 &&
-            int.TryParse(Texto("ReleaseDay"), out int dia) && dia >= 1 && dia <= 31)
+            int.TryParse(Texto("ReleaseMonth"), out int mes) && mes >= 1 && mes <= 12)
         {
-            ficha.Fecha = ano.ToString("0000") + "-" + mes.ToString("00") +
-                          "-" + dia.ToString("00");
+            ficha.Fecha = ano.ToString("0000") + "-" + mes.ToString("00");
+            if (int.TryParse(Texto("ReleaseDay"), out int dia) &&
+                dia >= 1 && dia <= 31)
+                ficha.Fecha += "-" + dia.ToString("00");
         }
 
         // Grupos que la publicaron.

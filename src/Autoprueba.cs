@@ -85,6 +85,33 @@ public static class Autoprueba
             "orden por fecha descendente");
         Comprobar(demos[1].Grupo == "AMID" && demos[1].IdCsdb == 265613,
             "grupo e id extraídos de la fila");
+
+        // Mes antiguo (1988): demos sin día conocido ("1988-06-??")
+        // entran con fecha "1988-06", y el listado se considera
+        // completo solo si llega a antes del día 1 del mes.
+        const string htmlAntiguo = @"
+<table>
+<tr><td><a href=""/release/?id=100"">Demo Ochentera</a></td>
+<td><a href=""/group/?id=5"">Grupo Viejo</a></td>
+<td><a href=""/releases/?releasetype_id=4"">C64 One-File Demo</a></td>
+<td>1988-06-??</td></tr>
+<tr><td><a href=""/release/?id=101"">Otra Ochentera</a></td>
+<td><a href=""/group/?id=6"">Otro Grupo</a></td>
+<td><a href=""/releases/?releasetype_id=3"">C64 Demo</a></td>
+<td>1988-06-15</td></tr>
+<tr><td><a href=""/release/?id=102"">Un crack de mayo</a></td>
+<td><a href=""/group/?id=7"">Crackers</a></td>
+<td><a href=""/releases/?releasetype_id=9"">C64 Crack</a></td>
+<td>1988-05-31</td></tr>
+</table>";
+        var antiguas = ClienteCsdb.ParsearListado(htmlAntiguo, "1988-06");
+        Comprobar(antiguas.Count == 2, "1988-06: las 2 demos, fuera el crack");
+        Comprobar(antiguas.Any(d => d.Fecha == "1988-06"),
+            "sin día conocido: fecha queda 1988-06");
+        Comprobar(ClienteCsdb.ListadoCubreMes(htmlAntiguo, "1988-06"),
+            "listado que llega a mayo cubre junio de 1988");
+        Comprobar(!ClienteCsdb.ListadoCubreMes(html, "2026-10"),
+            "listado cortado no cubre el mes (habría que pedir más)");
     }
 
     // Ficha XML mínima con el formato del webservice.
@@ -163,7 +190,7 @@ public static class Autoprueba
 
         // Ruta manual en macOS: se elige el paquete x64sc.app y
         // debe resolverse al ejecutable de Contents/MacOS. Es el
-        // fallo visto en macOS el 2026-12-27 («no encuentra VICE»
+        // fallo visto el 2026-12-27 («no encuentra VICE»
         // con la ruta bien indicada).
         string temporal = Path.Combine(Path.GetTempPath(),
             "explorador-csdb-vice-" + Guid.NewGuid().ToString("N"));

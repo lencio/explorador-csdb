@@ -6,7 +6,8 @@ ver su ficha con captura y lanzarlas en VICE en el propio
 ordenador. Firma: LencioAsimov.
 
 No lee de ningún recurso local por defecto: navega el catálogo en
-línea de CSDb por meses y **descarga la demo solo cuando la
+línea de CSDb por meses, **desde enero de 1982** (el año del C64)
+hasta hoy y **descarga la demo solo cuando la
 lanzas** (o con «Descargar sin lanzar»), a una caché local. Si ya
 está en la caché, no vuelve a descargar. Como alternativa, puede
 navegar sin red una colección local con la estructura
@@ -33,8 +34,8 @@ navegar sin red una colección local con la estructura
    - `ExploradorCSDb-linux-x64` — Linux 64 bits
      (`chmod +x` si pierde el permiso de ejecución al copiarlo).
 2. Se abre en modo **En línea (CSDb)** con el mes actual. Elige
-   mes arriba a la izquierda; la primera vez pide el catálogo a
-   CSDb (una petición) y lo cachea.
+   mes arriba a la izquierda (desde 1982); la primera vez pide el
+   catálogo a CSDb y lo cachea.
 3. Busca por nombre/grupo y filtra por tipo y grupo. Al
    seleccionar una demo se pide su ficha (con captura, créditos y
    descargas) y también se cachea.
@@ -61,8 +62,14 @@ espaciadas y con las respuestas cacheadas:
   `latestreleases.php?count=1200&day=<fin de mes>&month=…&year=…`,
   filtrando en local los tipos `C64 Demo`, `C64 One-File Demo`,
   `C64 Basic Demo` y `C64 Fake Demo`. Noviembre 2026: 460
-  releases de todo tipo → 58 demos (20/28/9/1), coincide con la
-  colección descargada en local.
+  releases de todo tipo → 58 demos (20/28/9/1). En los meses de
+  la época dorada (1986–1990) puede haber más de 1200 releases
+  de todo tipo en un mes: si el listado no llega a antes del
+  día 1, se repite con `count` mayor (3000, 6000), siempre por
+  la puerta espaciada. Junio de 1988, por ejemplo, trae 312
+  demos (302 one-file y 10 multipartes). Las demos antiguas
+  sin día conocido en CSDb (`1988-06-??`) se muestran con
+  fecha `1988-06`.
 - **Ficha**: webservice XML, solo al seleccionar la demo. Trae
   grupos, party y puesto, créditos, URL de captura y enlaces de
   descarga. La captura se baja una vez y se cachea.
@@ -79,7 +86,7 @@ espaciadas y con las respuestas cacheadas:
     con caché, la app funciona sin red.
   - Ante un **429** no reintenta en bucle: avisa en la barra de
     estado y se sigue con lo cacheado o con la carpeta local.
-  - User-Agent: `ExploradorCSDb/1.0 (LencioAsimov)`. CSDb pide
+  - User-Agent: `ExploradorCSDb/1.1 (LencioAsimov)`. CSDb pide
     además un contacto; se puede poner en el ajuste `Contacto`
     del JSON de ajustes (ver abajo) y se añade al User-Agent.
 - En las pruebas desde la nube, CSDb respondió sin antibot ni 429
@@ -162,9 +169,12 @@ nativas de Avalonia dentro del único fichero también en macOS.)
   colección local; no hay buscador global de CSDb (el webservice
   no lo ofrece y raspar su buscador sería justo lo que sus reglas
   prohíben).
-- El catálogo pide `count=1200` releases hasta fin de mes: un mes
-  con más de 1200 releases de todo tipo quedaría cortado por el
-  principio. Noviembre 2026 tuvo 460, así que hay margen de sobra.
+- El catálogo pide 1200 releases hasta fin de mes y sube a
+  3000/6000 si el mes no cabe (época dorada). Un mes hipotético
+  con más de 6000 releases de todo tipo quedaría cortado por el
+  principio; el mes más cargado conocido está muy por debajo.
+- Muchas demos de los 80 solo tienen año (o año y mes) en CSDb:
+  las de solo año no aparecen en ningún mes concreto.
 - Los enlaces de descarga externos no se bajan automáticamente.
 - VICE instalado como flatpak en Linux no se autodetecta (indica
   la ruta a mano si es tu caso).
