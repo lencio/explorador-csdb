@@ -193,3 +193,8 @@ nativas de Avalonia dentro del único fichero también en macOS.)
   para macOS (ver «Primer arranque»).
 - Los binarios de las cuatro plataformas están como assets de la
   release, no en el historial git.
+
+## Créditos
+
+**LencioAsimov**, con la ayuda de **Muse** (asistente personal de
+Meta), que escribió el código comentado y preparó las releases.
