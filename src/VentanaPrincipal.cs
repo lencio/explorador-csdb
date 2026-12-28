@@ -593,6 +593,12 @@ public class VentanaPrincipal : Window
     private async Task SeleccionarAsync(Demo demo)
     {
         _seleccionada = demo;
+        // Si ya está en disco (caché o carpeta local), abrir los
+        // comprimidos que quedaran pendientes (.d64.gz, .tar.gz…)
+        // para que el detalle muestre el fichero lanzable.
+        if (demo.Descargada && demo.CarpetaLocal != null &&
+            Descompresor.DescomprimirPendientes(demo.CarpetaLocal).Count > 0)
+            demo.Ficheros = ColeccionLocal.ListarFicheros(demo.CarpetaLocal);
         MostrarDetalle(demo);
 
         // En línea, la ficha se pide al seleccionar (caché primero).
@@ -779,7 +785,9 @@ public class VentanaPrincipal : Window
             {
                 if (listaFicheros.SelectedItem is FicheroDemo fichero)
                 {
-                    if (fichero.EsLanzable) await LanzarAsync(demo, fichero);
+                    if (fichero.EsLanzable ||
+                        Descompresor.EsComprimido(fichero.RutaRelativa))
+                        await LanzarAsync(demo, fichero);
                     else Estado("«" + fichero.RutaRelativa +
                                 "» no es un formato que VICE lance directamente.");
                 }
@@ -872,6 +880,18 @@ public class VentanaPrincipal : Window
                     return;
                 }
                 await _cliente.DescargarDemoAsync(demo, Estado);
+                if (_seleccionada == demo) MostrarDetalle(demo);
+            }
+
+            // Última pasada de descompresión por si la demo venía
+            // de la carpeta local con un .gz/.tar.gz sin abrir.
+            if (demo.CarpetaLocal != null &&
+                Descompresor.DescomprimirPendientes(demo.CarpetaLocal).Count > 0)
+            {
+                demo.Ficheros = ColeccionLocal.ListarFicheros(demo.CarpetaLocal);
+                if (fichero != null && !fichero.EsLanzable &&
+                    Descompresor.EsComprimido(fichero.RutaRelativa))
+                    fichero = null; // era el comprimido: usar el principal
                 if (_seleccionada == demo) MostrarDetalle(demo);
             }
 

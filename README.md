@@ -40,8 +40,9 @@ navegar sin red una colección local con la estructura
    seleccionar una demo se pide su ficha (con captura, créditos y
    descargas) y también se cachea.
 4. **Doble clic** en una demo (o botón «Lanzar en VICE»): si no
-   está en la caché, la descarga entonces, extrae los zip si los
-   hay y abre el ejecutable principal en VICE con
+   está en la caché, la descarga entonces, descomprime lo que
+   traiga (`.zip`, `.tar.gz`, `.tgz`, `.tar` o `.gz` suelto,
+   típicos en demos antiguas) y abre el ejecutable principal en VICE con
    `x64sc -autostart <fichero>`. La app no se bloquea mientras
    VICE corre.
 5. VICE se autodetecta (PATH y rutas típicas de cada sistema). Si
@@ -86,7 +87,7 @@ espaciadas y con las respuestas cacheadas:
     con caché, la app funciona sin red.
   - Ante un **429** no reintenta en bucle: avisa en la barra de
     estado y se sigue con lo cacheado o con la carpeta local.
-  - User-Agent: `ExploradorCSDb/1.1 (LencioAsimov)`. CSDb pide
+  - User-Agent: `ExploradorCSDb/1.2 (LencioAsimov)`. CSDb pide
     además un contacto; se puede poner en el ajuste `Contacto`
     del JSON de ajustes (ver abajo) y se añade al User-Agent.
 - En las pruebas desde la nube, CSDb respondió sin antibot ni 429
@@ -126,6 +127,13 @@ criterio:
 
 En la ficha, doble clic en cualquier fichero lanzable lo abre en
 VICE directamente (p. ej. el disco 2 o la versión `.prg`).
+Los
+comprimidos (`.zip`, `.tar.gz`, `.tgz`, `.tar`, `.gz` suelto como
+`nombre.d64.gz`) se descomprimen en la carpeta de la demo al
+descargarla, al seleccionarla si ya estaba en disco (caché o
+carpeta local) y al lanzar; doble clic en un comprimido lo abre
+y lanza su contenido. Ninguna ruta extraída puede salir de la
+carpeta de la demo.
 
 El lanzamiento está detrás de una interfaz (`ILanzador` en
 `src/Vice.cs`): hoy solo VICE local; lanzar en la MiSTer por red
@@ -141,8 +149,9 @@ ExploradorCSDb --carpeta <rutaCSDB>         # abre en modo local
 ```
 
 La autoprueba comprueba parseo de catálogo y ficha, criterio de
-fichero principal, comando de VICE, extracción zip (con bloqueo
-zip-slip) y escaneo local, imprimiendo conteos por mes/tipo.
+fichero principal, comando de VICE, descompresión de zip,
+`.gz` y `.tar.gz` (con bloqueo zip/tar-slip) y escaneo local,
+imprimiendo conteos por mes/tipo.
 Sale con código 0 si todo va bien, 1 si algo falla. En Windows
 (WinExe) no se ve la salida por consola, solo el código.
 
@@ -176,6 +185,9 @@ nativas de Avalonia dentro del único fichero también en macOS.)
 - Muchas demos de los 80 solo tienen año (o año y mes) en CSDb:
   las de solo año no aparecen en ningún mes concreto.
 - Los enlaces de descarga externos no se bajan automáticamente.
+- Comprimidos `.bz2`/`.xz`/`.rar`/`.7z` no se descomprimen
+  (no vienen en la librería estándar de .NET); si una demo solo
+  trae eso, hay que abrirlo a mano en su carpeta.
 - VICE instalado como flatpak en Linux no se autodetecta (indica
   la ruta a mano si es tu caso).
 - Binarios sin firmar: avisos de SmartScreen/Gatekeeper la

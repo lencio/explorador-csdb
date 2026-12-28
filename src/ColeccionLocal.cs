@@ -1,9 +1,10 @@
 // ColeccionLocal.cs
 // Lectura de una colección local con la estructura que se descarga
-// en local (y que la propia caché de la app reproduce):
+// local (y que la propia caché de la app reproduce):
 //
 //   <raíz>/2026-11/C64 Demo/2026-11-01 - Nombre - Grupo [265512]/
-//       info.txt + ficheros de la release (zip ya extraídos,
+//       info.txt + ficheros de la release (comprimidos ya
+//       extraídos o por extraer: .zip/.tar.gz/.gz…,
 //       puede haber subcarpetas)
 //
 // El escaneo es tolerante: meses o tipos que falten, carpetas
@@ -166,11 +167,21 @@ public static class ColeccionLocal
             demo.Url = "https://csdb.dk/release/?id=" + demo.IdCsdb.Value;
 
         demo.Ficheros = ListarFicheros(carpeta);
+        // Si no hay nada lanzable pero sí comprimidos (.d64.gz y
+        // similares, típicos en demos antiguas), se descomprimen
+        // en su carpeta y se vuelve a listar.
+        if (!demo.Ficheros.Any(f => f.EsLanzable) &&
+            demo.Ficheros.Any(f => Descompresor.EsComprimido(f.RutaRelativa)))
+        {
+            Descompresor.DescomprimirPendientes(carpeta);
+            demo.Ficheros = ListarFicheros(carpeta);
+        }
         if (demo.Ficheros.Count == 0 && !File.Exists(rutaInfo)) return null;
         return demo;
     }
 
-    // Ficheros reales de la carpeta, recursivo (los zip extraídos
+    // Ficheros reales de la carpeta, recursivo (los comprimidos
+    // extraídos
     // dejan subcarpetas), sin info.txt ni basura de macOS.
     public static List<FicheroDemo> ListarFicheros(string carpeta)
     {
@@ -182,6 +193,8 @@ public static class ColeccionLocal
             string relativa = Path.GetRelativePath(carpeta, ruta);
             string nombre = Path.GetFileName(ruta);
             if (nombre.Equals("info.txt", StringComparison.OrdinalIgnoreCase)) continue;
+            // Marcas de «ya descomprimido» del Descompresor: fuera.
+            if (nombre.StartsWith(Descompresor.PrefijoMarca)) continue;
             if (nombre == ".DS_Store") continue;
             if (relativa.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                     .Contains("__MACOSX")) continue;

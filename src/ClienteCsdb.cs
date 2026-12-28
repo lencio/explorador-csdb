@@ -10,7 +10,8 @@
 //     evento, créditos, captura y enlaces de descarga internos.
 //     Solo se pide al seleccionar la demo, nunca en ráfaga.
 //   - Descarga al lanzar: los ficheros internos de la ficha, a la
-//     caché local con la misma estructura que la colección local.
+//     caché local con la misma estructura que la colección local,
+//     descomprimiendo .zip/.tar.gz/.tgz/.tar/.gz (Descompresor.cs).
 //
 // Prudencia obligatoria (CSDb limita y devuelve 429 si se le
 // martillea; sus reglas del webservice piden User-Agent propio con
@@ -64,8 +65,8 @@ public class ClienteCsdb
         // User-Agent propio, como piden las reglas del webservice.
         string contacto = ajustes.Contacto.Trim();
         string ua = contacto.Length > 0
-            ? "ExploradorCSDb/1.1 (LencioAsimov; " + contacto + ")"
-            : "ExploradorCSDb/1.1 (LencioAsimov)";
+            ? "ExploradorCSDb/1.2 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.2 (LencioAsimov)";
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
     }
 
@@ -259,6 +260,9 @@ public class ClienteCsdb
     {
         string carpeta = demo.RutaEnRaiz(_ajustes.CacheEfectiva);
         if (!Directory.Exists(carpeta)) return;
+        // Demos bajadas con versiones anteriores pueden traer
+        // .gz/.tar.gz sin descomprimir: se abren ahora.
+        Descompresor.DescomprimirPendientes(carpeta);
         var ficheros = ColeccionLocal.ListarFicheros(carpeta);
         if (ficheros.Count == 0) return;
         demo.CarpetaLocal = carpeta;
@@ -454,7 +458,8 @@ public class ClienteCsdb
     // ---------- Descarga de la demo a la caché ----------
 
     // Descarga los ficheros internos de la demo a la caché local
-    // (estructura compatible con la colección), extrae los zip y
+    // (estructura compatible con la colección), descomprime los
+    // comprimidos (.zip/.tar.gz/.tgz/.tar/.gz) y
     // escribe el info.txt. Si ya estaba descargada, no pide nada.
     // progreso recibe mensajes para la barra de estado.
     public async Task DescargarDemoAsync(Demo demo, Action<string> progreso)
@@ -499,12 +504,26 @@ public class ClienteCsdb
             }
             lineasInfo.Add("  " + nombre);
 
-            // Los zip se extraen en la misma carpeta (con protección
-            // contra rutas que salgan de ella: zip-slip).
-            if (nombre.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            // Los comprimidos se extraen en la misma carpeta
+            // (.zip, .tar.gz, .tgz, .tar y .gz suelto, con
+            // protección contra rutas que salgan de ella).
+            if (Descompresor.EsComprimido(nombre))
             {
-                foreach (string extraido in ExtraerZip(destino, carpeta))
-                    lineasInfo.Add("    extraído: " + extraido);
+                try
+                {
+                    foreach (string extraido in
+                             Descompresor.DescomprimirUno(destino, carpeta))
+                        lineasInfo.Add("    extraído: " + extraido);
+                    // Y lo que viniera anidado dentro de lo extraído.
+                    foreach (string extraido in
+                             Descompresor.DescomprimirPendientes(carpeta))
+                        lineasInfo.Add("    extraído: " + extraido);
+                }
+                catch (Exception ex)
+                {
+                    lineasInfo.Add("    no se pudo descomprimir " +
+                                   nombre + ": " + ex.Message);
+                }
             }
         }
 
@@ -515,26 +534,8 @@ public class ClienteCsdb
     }
 
     // Extrae un zip dentro de la carpeta de la demo. Devuelve las
-    // rutas relativas extraídas. Ignora __MACOSX y .DS_Store.
+    // rutas relativas extraídas. (La lógica vive en Descompresor,
+    // que también abre .tar.gz/.tgz/.tar/.gz.)
     public static List<string> ExtraerZip(string rutaZip, string carpetaDestino)
-    {
-        var extraidos = new List<string>();
-        string raizSegura = Path.GetFullPath(carpetaDestino) +
-                            Path.DirectorySeparatorChar;
-        using var archivo = ZipFile.OpenRead(rutaZip);
-        foreach (var entrada in archivo.Entries)
-        {
-            if (entrada.Name.Length == 0) continue; // carpeta
-            if (entrada.FullName.Contains("__MACOSX")) continue;
-            if (entrada.Name == ".DS_Store") continue;
-            string destino = Path.GetFullPath(
-                Path.Combine(carpetaDestino, entrada.FullName));
-            if (!destino.StartsWith(raizSegura, StringComparison.Ordinal))
-                continue; // ruta que escapa de la carpeta: se salta
-            Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
-            entrada.ExtractToFile(destino, overwrite: true);
-            extraidos.Add(Path.GetRelativePath(carpetaDestino, destino));
-        }
-        return extraidos;
-    }
+        => Descompresor.ExtraerZip(rutaZip, carpetaDestino);
 }

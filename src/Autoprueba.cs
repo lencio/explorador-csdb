@@ -4,7 +4,8 @@
 //   ExploradorCSDb --autoprueba [carpetaCSDB]
 //     Sin red: parsea un listado y una ficha de ejemplo incrustados,
 //     comprueba el criterio de fichero principal, la construcción
-//     del comando de VICE, la extracción de zip y el escaneo de
+//     del comando de VICE, la descompresión (zip, .gz, .tar.gz)
+//     y el escaneo de
 //     una colección local (la carpeta dada, o una sintética).
 //     Imprime conteos por mes/tipo. Código 0 si todo va bien.
 //
@@ -15,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -50,6 +52,7 @@ public static class Autoprueba
         ProbarFicheroPrincipal();
         ProbarComandoVice();
         ProbarExtraccionZip();
+        ProbarDescompresionGzTar();
         ProbarEscaneoLocal(carpetaLocal);
         Console.WriteLine("Resultado: " + _bien + " bien, " + _mal + " mal.");
         return _mal == 0 ? 0 : 1;
@@ -246,6 +249,91 @@ public static class Autoprueba
         }
     }
 
+    // Descompresión de formatos antiguos: .d64.gz suelto (el caso
+    // «Rambo Music Selector», CSDb #10253), .tar.gz con un .prg
+    // dentro y un intento de tar-slip, y .tgz. Tras descomprimir,
+    // el contenido cuenta como lanzable y repetir no re-extrae.
+    private static void ProbarDescompresionGzTar()
+    {
+        Console.WriteLine("Descompresión .gz / .tar.gz / .tgz:");
+        string temporal = Path.Combine(Path.GetTempPath(),
+            "explorador-csdb-autoprueba-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporal);
+        try
+        {
+            // .gz suelto: fc_-_rambo_selector.d64.gz -> .d64 lanzable.
+            string rutaGz = Path.Combine(temporal, "fc_-_rambo_selector.d64.gz");
+            using (var fichero = File.Create(rutaGz))
+            using (var gzip = new GZipStream(fichero, CompressionLevel.Optimal))
+                gzip.Write(new byte[174848], 0, 174848); // tamaño de un .d64
+            var extraidos = Descompresor.DescomprimirPendientes(temporal);
+            string rutaD64 = Path.Combine(temporal, "fc_-_rambo_selector.d64");
+            Comprobar(extraidos.Count == 1 && File.Exists(rutaD64) &&
+                      new FileInfo(rutaD64).Length == 174848,
+                ".d64.gz suelto descomprimido a .d64");
+            var ficheros = ColeccionLocal.ListarFicheros(temporal);
+            Comprobar(ficheros.Any(f => f.EsLanzable &&
+                          f.RutaRelativa.EndsWith(".d64")),
+                "el .d64 descomprimido cuenta como lanzable");
+            Comprobar(Descompresor.DescomprimirPendientes(temporal).Count == 0,
+                "repetir no re-descomprime el .gz");
+
+            // .tar.gz con subcarpeta y un intento de tar-slip.
+            string carpetaTar = Path.Combine(temporal, "contar");
+            Directory.CreateDirectory(carpetaTar);
+            string rutaTarGz = Path.Combine(carpetaTar, "demo.tar.gz");
+            using (var fichero = File.Create(rutaTarGz))
+            using (var gzip = new GZipStream(fichero, CompressionLevel.Optimal))
+            using (var tar = new TarWriter(gzip))
+            {
+                var buena = new PaxTarEntry(TarEntryType.RegularFile,
+                    "demo/programa.prg")
+                    { DataStream = new MemoryStream(new byte[2048]) };
+                tar.WriteEntry(buena);
+                var mala = new PaxTarEntry(TarEntryType.RegularFile,
+                    "../fuera-tar.txt")
+                    { DataStream = new MemoryStream(new byte[4]) };
+                tar.WriteEntry(mala);
+            }
+            extraidos = Descompresor.DescomprimirPendientes(carpetaTar);
+            Comprobar(extraidos.Count == 1 &&
+                      File.Exists(Path.Combine(carpetaTar, "demo", "programa.prg")),
+                ".tar.gz extraído con subcarpeta");
+            Comprobar(!File.Exists(Path.Combine(temporal, "fuera-tar.txt")),
+                "tar-slip bloqueado");
+            Comprobar(Descompresor.DescomprimirPendientes(carpetaTar).Count == 0,
+                "repetir no re-extrae el .tar.gz (marca)");
+
+            // .tgz con un .crt dentro.
+            string carpetaTgz = Path.Combine(temporal, "contgz");
+            Directory.CreateDirectory(carpetaTgz);
+            string rutaTgz = Path.Combine(carpetaTgz, "cartucho.tgz");
+            using (var fichero = File.Create(rutaTgz))
+            using (var gzip = new GZipStream(fichero, CompressionLevel.Optimal))
+            using (var tar = new TarWriter(gzip))
+            {
+                var entrada = new PaxTarEntry(TarEntryType.RegularFile,
+                    "cartucho.crt")
+                    { DataStream = new MemoryStream(new byte[8192]) };
+                tar.WriteEntry(entrada);
+            }
+            extraidos = Descompresor.DescomprimirPendientes(carpetaTgz);
+            Comprobar(extraidos.Count == 1 &&
+                      File.Exists(Path.Combine(carpetaTgz, "cartucho.crt")),
+                ".tgz extraído");
+
+            // Las marcas no salen en la lista de ficheros.
+            Comprobar(ColeccionLocal.ListarFicheros(carpetaTar)
+                          .All(f => !f.RutaRelativa.Contains(
+                              Descompresor.PrefijoMarca)),
+                "las marcas de descomprimido no se listan");
+        }
+        finally
+        {
+            Directory.Delete(temporal, recursive: true);
+        }
+    }
+
     // Escaneo de colección local: la carpeta dada o una sintética
     // con dos meses y un zip extraído en subcarpeta.
     private static void ProbarEscaneoLocal(string? carpeta)
@@ -374,8 +462,12 @@ public static class Autoprueba
             Comprobar(demos.All(d => d.Mes == mes), "todas del mes pedido");
 
             // Ficha + descarga de una demo pequeña y conocida si está
-            // en el mes; si no, la primera del catálogo.
-            var demo = demos.FirstOrDefault(d => d.IdCsdb == 265613) ?? demos[0];
+            // en el mes; si no, la primera del catálogo. La 10253
+            // («Rambo Music Selector», 1985-12) trae un .d64.gz:
+            // sirve para comprobar la descompresión en red.
+            var demo = demos.FirstOrDefault(d => d.IdCsdb == 10253)
+                       ?? demos.FirstOrDefault(d => d.IdCsdb == 265613)
+                       ?? demos[0];
             await cliente.CargarFichaAsync(demo);
             Console.WriteLine("  Ficha: " + demo.Nombre + " · " + demo.Grupo +
                               " · enlaces " + demo.Enlaces.Count +
