@@ -61,9 +61,10 @@ la MiSTer trae de serie:
 2. Sube por SFTP el fichero principal y los demás lanzables de
    la demo (disco 2, etc.) a
    `/media/fat/games/C64/ExploradorCSDb/<demo>/`.
-3. Sube un `ExploradorCSDb.mgl` (formato MGL oficial: core
-   `_Computer/C64`, `type="f"`, `index="1"`) y pide a Main que
-   lo cargue escribiendo `load_core` en `/dev/MiSTer_cmd`.
+3. Sube el lanzador a `/media/fat/ExploradorCSDb.mgl` (formato
+   MGL oficial: core `_Computer/C64`, `type="f"`, `index="1"`;
+   se sobrescribe en cada lanzamiento) y pide a Main que lo
+   cargue escribiendo `load_core` en `/dev/MiSTer_cmd`.
 
 Datos de conexión: botón **MiSTer…** de arriba — IP o nombre,
 puerto SSH (22), usuario y contraseña. Si no cambiaste nada en
