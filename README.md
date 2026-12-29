@@ -61,17 +61,19 @@ la MiSTer trae de serie:
 2. Sube por SFTP el fichero principal y los demás lanzables de
    la demo (disco 2, etc.) a
    `/media/fat/games/C64/ExploradorCSDb/<demo>/`.
-3. Sube el lanzador a `/media/fat/Utility/ExploradorCSDb.mgl`
-   (creando la carpeta `Utility` si no existe; formato MGL
+3. Sube el lanzador a `/media/fat/_Utility/ExploradorCSDb.mgl`
+   (la carpeta de utilidades de la MiSTer, con guion bajo,
+   creándola si no existe; formato MGL
    oficial: core `_Computer/C64`, discos montados en la unidad
    #8 con `type="s"`, `index="0"`, y PRG/CRT/TAP cargados con
    `type="f"`, `index="1"`; se sobrescribe en cada lanzamiento)
    y pide a Main que lo cargue escribiendo `load_core` en
-   `/dev/MiSTer_cmd`. El lanzador vive en **Utility**, no en la
-   raíz de la SD, para que no salga en el menú principal de
-   cores; si queda el antiguo `/media/fat/ExploradorCSDb.mgl`
-   de versiones anteriores, al lanzar se borra solo ese fichero
-   exacto y desaparece del menú raíz.
+   `/dev/MiSTer_cmd`. El lanzador vive en **_Utility**, no en
+   la raíz de la SD, para que no salga en el menú principal de
+   cores; si quedan los antiguos `/media/fat/ExploradorCSDb.mgl`
+   (hasta la v1.3.2) o `/media/fat/Utility/ExploradorCSDb.mgl`
+   (v1.3.3), al lanzar se borran solo esos dos ficheros exactos
+   y desaparecen del menú raíz.
 
 Datos de conexión: botón **MiSTer…** de arriba — IP o nombre,
 puerto SSH (22), usuario y contraseña. Si no cambiaste nada en
@@ -136,7 +138,7 @@ espaciadas y respuestas cacheadas en `investigacion/`:
     con caché, la app funciona sin red.
   - Ante un **429** no reintenta en bucle: avisa en la barra de
     estado y se sigue con lo cacheado o con la carpeta local.
-  - User-Agent: `ExploradorCSDb/1.3.3 (LencioAsimov)`. CSDb pide
+  - User-Agent: `ExploradorCSDb/1.3.4 (LencioAsimov)`. CSDb pide
     además un contacto; se puede poner en el ajuste `Contacto`
     del JSON de ajustes (ver abajo) y se añade al User-Agent.
 - En las pruebas desde la nube, CSDb respondió sin antibot ni 429

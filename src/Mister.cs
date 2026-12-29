@@ -13,12 +13,14 @@
 //      index="1" (la ranura «Load Disk/Cart/Program» del OSD;
 //      Main distingue .prg/.crt/.d64/.tap… por la extensión).
 //   3. Por SSH se escribe «load_core
-//      /media/fat/Utility/ExploradorCSDb.mgl» en
+//      /media/fat/_Utility/ExploradorCSDb.mgl» en
 //      /dev/MiSTer_cmd, la interfaz de comandos de Main. El
-//      lanzador vive en Utility (no en la raíz de la SD) para
-//      que no salga en el menú principal de cores; si queda el
-//      antiguo /media/fat/ExploradorCSDb.mgl de versiones
-//      anteriores, al lanzar se borra solo ese fichero.
+//      lanzador vive en _Utility (la carpeta de utilidades de
+//      la MiSTer, con guion bajo; no en la raíz de la SD) para
+//      que no salga en el menú principal de cores; si quedan
+//      los antiguos /media/fat/ExploradorCSDb.mgl (≤1.3.2) o
+//      /media/fat/Utility/ExploradorCSDb.mgl (1.3.3), al lanzar
+//      se borran solo esos dos ficheros exactos.
 //
 // Qué arranca solo y qué no: el .prg se inyecta y se ejecuta y
 // el .crt arranca como cartucho. Los discos (.d64/.g64/.d81)
@@ -219,30 +221,38 @@ public class MisterLanzador : ILanzador
         .Replace("&", "&amp;").Replace("<", "&lt;")
         .Replace(">", "&gt;").Replace("\"", "&quot;");
 
-    // Lanzador MGL dentro de Utility: así no aparece en el
-    // menú principal de cores de la MiSTer, solo dentro de
-    // Utility. La carpeta se crea si no existe.
-    public const string CarpetaMglRemota = "/media/fat/Utility";
+    // Lanzador MGL dentro de _Utility (la carpeta de
+    // utilidades de la MiSTer, con guion bajo): así no aparece
+    // en el menú principal de cores, solo dentro de _Utility.
+    // La carpeta se crea si no existe (en una MiSTer normal ya
+    // existe).
+    public const string CarpetaMglRemota = "/media/fat/_Utility";
     public const string RutaMglRemota =
         CarpetaMglRemota + "/ExploradorCSDb.mgl";
 
-    // Lanzador antiguo en la raíz de la SD (hasta la v1.3.2).
-    // Al lanzar se borra solo ese fichero exacto, para que
-    // desaparezca del menú principal; nada más se toca.
+    // Lanzadores antiguos: en la raíz de la SD (hasta la
+    // v1.3.2) y en Utility sin guion bajo (v1.3.3). Al lanzar
+    // se borran solo esos dos ficheros exactos, para que
+    // desaparezcan del menú principal; nada más se toca (ni
+    // siquiera la carpeta Utility aunque quede vacía).
     public const string RutaMglAntigua = "/media/fat/ExploradorCSDb.mgl";
+    public const string RutaMglAntiguaUtility =
+        "/media/fat/Utility/ExploradorCSDb.mgl";
 
     // Comando SSH que pide a Main cargar el MGL subido.
     public static string ComandoLoadCore() =>
         "echo 'load_core " + RutaMglRemota + "' > /dev/MiSTer_cmd";
 
-    // Comando SSH que borra el lanzador antiguo de la raíz.
+    // Comando SSH que borra los dos lanzadores antiguos.
     // OJO, acotado a propósito (pedido expreso del usuario):
-    // únicamente ese fichero exacto, sin comodines; ningún
-    // otro .mgl, ninguna carpeta y ningún otro fichero de la
-    // SD se toca. rm -f: si ya no existe, no borra nada y no
-    // es un error.
+    // únicamente esos dos ficheros exactos, sin comodines ni
+    // recursivo; ningún otro .mgl, ninguna carpeta (ni la
+    // Utility de la v1.3.3 aunque quede vacía) y ningún otro
+    // fichero de la SD se toca. rm -f: si ya no existen, no
+    // borra nada y no es un error.
     public static string ComandoLimpiarMglAntiguo() =>
-        "rm -f " + CitarShell(RutaMglAntigua);
+        "rm -f " + CitarShell(RutaMglAntigua) + " " +
+        CitarShell(RutaMglAntiguaUtility);
 
     // Comando SSH que comprueba que el core C64 existe en la SD
     // (con o sin fecha en el nombre: C64_20261227.rbf, etc.).
@@ -457,7 +467,7 @@ public class MisterLanzador : ILanzador
                            "ruta del core en «MiSTer…».";
 
                 // Carpetas destino en la SD: la de la demo y
-                // Utility, donde va el lanzador .mgl.
+                // _Utility, donde va el lanzador .mgl.
                 var carpetas = aSubir
                     .Select(f => Path.GetDirectoryName(
                         RutaAbsolutaRemota(demo, f))!.Replace('\\', '/'))

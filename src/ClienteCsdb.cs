@@ -65,8 +65,8 @@ public class ClienteCsdb
         // User-Agent propio, como piden las reglas del webservice.
         string contacto = ajustes.Contacto.Trim();
         string ua = contacto.Length > 0
-            ? "ExploradorCSDb/1.3.3 (LencioAsimov; " + contacto + ")"
-            : "ExploradorCSDb/1.3.3 (LencioAsimov)";
+            ? "ExploradorCSDb/1.3.4 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.3.4 (LencioAsimov)";
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
     }
 

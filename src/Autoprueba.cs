@@ -613,15 +613,16 @@ public static class Autoprueba
                       "../fuera\\..\\disco1.d64") == "fuera/disco1.d64",
             "ruta remota saneada sin .. ni barras invertidas");
         Comprobar(MisterLanzador.RutaMglRemota ==
-                  "/media/fat/Utility/ExploradorCSDb.mgl" &&
+                  "/media/fat/_Utility/ExploradorCSDb.mgl" &&
                   MisterLanzador.ComandoLoadCore() ==
                   "echo 'load_core " +
-                  "/media/fat/Utility/ExploradorCSDb.mgl' " +
+                  "/media/fat/_Utility/ExploradorCSDb.mgl' " +
                   "> /dev/MiSTer_cmd",
-            "lanzador en Utility, no en la raíz de la SD");
+            "lanzador en _Utility, no en la raíz de la SD");
         Comprobar(MisterLanzador.ComandoLimpiarMglAntiguo() ==
-                  "rm -f '/media/fat/ExploradorCSDb.mgl'",
-            "limpieza: solo el .mgl antiguo exacto de la raíz");
+                  "rm -f '/media/fat/ExploradorCSDb.mgl' " +
+                  "'/media/fat/Utility/ExploradorCSDb.mgl'",
+            "limpieza: solo los dos .mgl antiguos exactos");
         Comprobar(!MisterLanzador.ComandoLimpiarMglAntiguo()
                       .Contains("*") &&
                   !MisterLanzador.ComandoLimpiarMglAntiguo()
