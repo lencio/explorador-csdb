@@ -89,7 +89,7 @@ public class Ajustes
 
     // Contacto opcional para el User-Agent que pide CSDb en sus
     // reglas del webservice (nombre del programa + cómo contactar).
-    // Vacío = solo "ExploradorCSDb/1.3 (LencioAsimov)".
+    // Vacío = solo "ExploradorCSDb/1.3.2 (LencioAsimov)".
     public string Contacto { get; set; } = "";
 
     // Carpeta de datos de la app (cachés y ajustes). Se puede

@@ -61,6 +61,38 @@ public class MisterLanzador : ILanzador
     public static bool EsFormatoMister(string nombreFichero) =>
         ExtensionesMister.Contains(Path.GetExtension(nombreFichero));
 
+    // ¿Es una imagen de disco? Se monta en la unidad #8
+    // (S0 del CONF_STR), no se carga como cartucho.
+    public static bool EsDisco(string nombreFichero)
+    {
+        string ext = Path.GetExtension(nombreFichero).ToLowerInvariant();
+        return ext == ".d64" || ext == ".g64" ||
+               ext == ".d81" || ext == ".t64";
+    }
+
+    // Ficheros del paquete que se suben a la MiSTer: el elegido
+    // y los demás lanzables; si el elegido es un disco, TODOS
+    // los discos hermanos del paquete (multidisco: cuando la
+    // demo pida el siguiente, se elige desde el OSD, Mount #8,
+    // en la carpeta de la demo). Solo se monta el elegido.
+    // Sin repetir destino remoto; respeta subcarpetas.
+    public static List<FicheroDemo> FicherosASubir(
+        Demo demo, FicheroDemo elegido)
+    {
+        var aSubir = new List<FicheroDemo> { elegido };
+        foreach (var otro in demo.Ficheros)
+        {
+            bool hermano = EsDisco(elegido.RutaRelativa)
+                ? EsDisco(otro.RutaRelativa)
+                : otro.EsLanzable && EsFormatoMister(otro.RutaRelativa);
+            if (hermano &&
+                aSubir.All(f => RutaAbsolutaRemota(demo, f) !=
+                                RutaAbsolutaRemota(demo, otro)))
+                aSubir.Add(otro);
+        }
+        return aSubir;
+    }
+
     // ¿El formato arranca solo al cargarlo en el core?
     public static bool ArrancaSolo(string nombreFichero)
     {
@@ -154,14 +186,26 @@ public class MisterLanzador : ILanzador
     public static string RutaAbsolutaRemota(Demo demo, FicheroDemo fichero) =>
         "/media/fat/games/C64/" + RutaEnMgl(demo, fichero);
 
-    // Contenido del .mgl: core C64 + fichero en su ranura de
-    // carga (type f, index 1 según la tabla oficial MGL; delay
-    // 2 s para que el core asiente antes de recibir el fichero).
+    // Contenido del .mgl: core C64 + fichero en la ranura que
+    // le toca según su extensión. El CONF_STR del core C64 dice:
+    //   S0,D64G64T64D81,Mount #8 / S1,...,Mount #9 /
+    //   F1,PRGCRTREUTAP
+    // Es decir, los discos se MONTAN (type s) en la unidad #8
+    // (index 0) y los PRG/CRT/TAP se CARGAN (type f) por la
+    // ranura 1. Hasta la v1.3.1 todo iba como f/1 y un .d64
+    // entraba como si fuera un cartucho y no cargaba; probado
+    // en una MiSTer real el 2026-12-29: con s/0 el disco se
+    // monta en #8 y carga con LOAD"*",8,1.
+    // Delay 2 s para que el core asiente antes de recibirlo.
     public static string GenerarMgl(string coreC64, string rutaEnMgl)
     {
+        bool esDisco = EsDisco(rutaEnMgl);
+        string tipo = esDisco ? "s" : "f";
+        string indice = esDisco ? "0" : "1";
         return "<mistergamedescription>\n" +
                "\t<rbf>" + EscaparXml(coreC64.Trim()) + "</rbf>\n" +
-               "\t<file delay=\"2\" type=\"f\" index=\"1\" path=\"" +
+               "\t<file delay=\"2\" type=\"" + tipo +
+               "\" index=\"" + indice + "\" path=\"" +
                EscaparXml(rutaEnMgl) + "\"/>\n" +
                "</mistergamedescription>\n";
     }
@@ -356,15 +400,12 @@ public class MisterLanzador : ILanzador
         if (!File.Exists(fichero.RutaCompleta))
             return "El fichero ya no está en disco: " + fichero.RutaRelativa;
 
-        // Se sube el fichero elegido y los demás lanzables de la
-        // demo (disco 2, etc.), sin repetir destino remoto.
-        var aSubir = new List<FicheroDemo> { fichero };
-        foreach (var otro in demo.Ficheros)
-            if (otro.EsLanzable && EsFormatoMister(otro.RutaRelativa) &&
-                File.Exists(otro.RutaCompleta) &&
-                aSubir.All(f => RutaAbsolutaRemota(demo, f) !=
-                                RutaAbsolutaRemota(demo, otro)))
-                aSubir.Add(otro);
+        // Se sube el fichero elegido y sus hermanos (multidisco:
+        // todos los discos del paquete, para elegir el siguiente
+        // desde el OSD). Solo existen los que están en disco.
+        var aSubir = FicherosASubir(demo, fichero)
+            .Where(f => File.Exists(f.RutaCompleta)).ToList();
+        int discos = aSubir.Count(f => EsDisco(f.RutaRelativa));
 
         string host = _ajustes.MisterHost.Trim();
         string mgl = GenerarMgl(_ajustes.MisterCoreC64,
@@ -409,6 +450,11 @@ public class MisterLanzador : ILanzador
                 sftp.OperationTimeout = TimeSpan.FromSeconds(30);
                 sftp.Connect();
                 if (huellaSftp.Cambiada) return ErrorHuella();
+                if (discos > 1)
+                    progreso("Demo multidisco: subo los " + discos +
+                             " discos del paquete; se monta el " +
+                             "elegido en #8 y los demás quedan en " +
+                             "la carpeta para el OSD.");
                 foreach (var f in aSubir)
                 {
                     progreso("Subiendo " + f.RutaRelativa +

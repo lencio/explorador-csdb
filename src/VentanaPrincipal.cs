@@ -30,6 +30,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
+using Avalonia.Threading;
 
 namespace ExploradorCSDb;
 
@@ -1295,14 +1296,30 @@ public class VentanaPrincipal : Window
 
     // ---------- Barra de estado ----------
 
+    // OJO: los avisos de progreso pueden venir de un hilo de fondo
+    // (el lanzamiento en MiSTer corre en Task.Run para no congelar
+    // la ventana mientras habla por SSH/SFTP). Avalonia solo deja
+    // tocar la interfaz desde su hilo: sin este salto, el primer
+    // aviso de progreso lanzaba «Call from invalid thread» y el
+    // lanzamiento moría antes de conectar (visto el 2026-12-29).
     private void Estado(string mensaje)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => Estado(mensaje));
+            return;
+        }
         _estado.Text = mensaje;
         _estado.Foreground = Texto;
     }
 
     private void EstadoError(string mensaje)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => EstadoError(mensaje));
+            return;
+        }
         _estado.Text = mensaje;
         _estado.Foreground = Rojo;
     }

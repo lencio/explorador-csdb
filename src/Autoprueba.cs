@@ -575,12 +575,40 @@ public static class Autoprueba
         Comprobar(MisterLanzador.RutaEnMgl(demo, fichero) ==
                   "ExploradorCSDb/12345-Demo & Prueba/pack/side1.d64",
             "ruta MGL relativa a games/C64");
+        // Un disco se monta en la unidad #8 (s/0); un PRG se
+        // carga por la ranura f/1 (CONF_STR del core C64).
         string mgl = MisterLanzador.GenerarMgl(
             "_Computer/C64", MisterLanzador.RutaEnMgl(demo, fichero));
         Comprobar(mgl.Contains("<rbf>_Computer/C64</rbf>") &&
-                  mgl.Contains("type=\"f\" index=\"1\"") &&
+                  mgl.Contains("type=\"s\" index=\"0\"") &&
                   mgl.Contains("Demo &amp; Prueba"),
-            "MGL con core C64, ranura f/1 y XML escapado");
+            "MGL disco .d64 montado en #8 (s/0) y XML escapado");
+        string mglPrg = MisterLanzador.GenerarMgl(
+            "_Computer/C64", "ExploradorCSDb/12345-Demo/demo.prg");
+        Comprobar(mglPrg.Contains("type=\"f\" index=\"1\""),
+            "MGL PRG cargado por ranura f/1");
+        // Multidisco: al lanzar un disco se suben todos los
+        // discos hermanos (con subcarpetas), no el .prg ni notas.
+        var demoMulti = new Demo
+        {
+            Nombre = "Multi", IdCsdb = 999,
+            Ficheros = new List<FicheroDemo>
+            {
+                new() { RutaRelativa = "pack/side1.d64" },
+                new() { RutaRelativa = "pack/side2.d64" },
+                new() { RutaRelativa = "extra/side3.g64" },
+                new() { RutaRelativa = "pack/loader.prg" },
+                new() { RutaRelativa = "pack/notas.txt" },
+            },
+        };
+        var aSubir = MisterLanzador.FicherosASubir(
+            demoMulti, demoMulti.Ficheros[0]);
+        Comprobar(aSubir.Count == 3 &&
+                  aSubir.All(f => MisterLanzador.EsDisco(f.RutaRelativa)),
+            "multidisco: se suben los 3 discos hermanos");
+        Comprobar(MisterLanzador.RutaEnMgl(demoMulti, aSubir[2]) ==
+                  "ExploradorCSDb/999-Multi/extra/side3.g64",
+            "multidisco: subcarpeta del paquete respetada");
         Comprobar(MisterLanzador.SanearRutaRelativa(
                       "../fuera\\..\\disco1.d64") == "fuera/disco1.d64",
             "ruta remota saneada sin .. ni barras invertidas");
