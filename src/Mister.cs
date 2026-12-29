@@ -12,8 +12,13 @@
 //      tabla oficial MGL da: rbf _Computer/C64, type="f",
 //      index="1" (la ranura «Load Disk/Cart/Program» del OSD;
 //      Main distingue .prg/.crt/.d64/.tap… por la extensión).
-//   3. Por SSH se escribe «load_core /media/fat/ExploradorCSDb.mgl»
-//      en /dev/MiSTer_cmd, la interfaz de comandos de Main.
+//   3. Por SSH se escribe «load_core
+//      /media/fat/Utility/ExploradorCSDb.mgl» en
+//      /dev/MiSTer_cmd, la interfaz de comandos de Main. El
+//      lanzador vive en Utility (no en la raíz de la SD) para
+//      que no salga en el menú principal de cores; si queda el
+//      antiguo /media/fat/ExploradorCSDb.mgl de versiones
+//      anteriores, al lanzar se borra solo ese fichero.
 //
 // Qué arranca solo y qué no: el .prg se inyecta y se ejecuta y
 // el .crt arranca como cartucho. Los discos (.d64/.g64/.d81)
@@ -214,10 +219,30 @@ public class MisterLanzador : ILanzador
         .Replace("&", "&amp;").Replace("<", "&lt;")
         .Replace(">", "&gt;").Replace("\"", "&quot;");
 
+    // Lanzador MGL dentro de Utility: así no aparece en el
+    // menú principal de cores de la MiSTer, solo dentro de
+    // Utility. La carpeta se crea si no existe.
+    public const string CarpetaMglRemota = "/media/fat/Utility";
+    public const string RutaMglRemota =
+        CarpetaMglRemota + "/ExploradorCSDb.mgl";
+
+    // Lanzador antiguo en la raíz de la SD (hasta la v1.3.2).
+    // Al lanzar se borra solo ese fichero exacto, para que
+    // desaparezca del menú principal; nada más se toca.
+    public const string RutaMglAntigua = "/media/fat/ExploradorCSDb.mgl";
+
     // Comando SSH que pide a Main cargar el MGL subido.
-    public const string RutaMglRemota = "/media/fat/ExploradorCSDb.mgl";
     public static string ComandoLoadCore() =>
         "echo 'load_core " + RutaMglRemota + "' > /dev/MiSTer_cmd";
+
+    // Comando SSH que borra el lanzador antiguo de la raíz.
+    // OJO, acotado a propósito (pedido expreso del usuario):
+    // únicamente ese fichero exacto, sin comodines; ningún
+    // otro .mgl, ninguna carpeta y ningún otro fichero de la
+    // SD se toca. rm -f: si ya no existe, no borra nada y no
+    // es un error.
+    public static string ComandoLimpiarMglAntiguo() =>
+        "rm -f " + CitarShell(RutaMglAntigua);
 
     // Comando SSH que comprueba que el core C64 existe en la SD
     // (con o sin fecha en el nombre: C64_20261227.rbf, etc.).
@@ -431,11 +456,13 @@ public class MisterLanzador : ILanzador
                            "*.rbf») en la SD de la MiSTer. Revisa la " +
                            "ruta del core en «MiSTer…».";
 
-                // Carpetas destino en la SD.
+                // Carpetas destino en la SD: la de la demo y
+                // Utility, donde va el lanzador .mgl.
                 var carpetas = aSubir
                     .Select(f => Path.GetDirectoryName(
                         RutaAbsolutaRemota(demo, f))!.Replace('\\', '/'))
                     .Distinct()
+                    .Append(CarpetaMglRemota)
                     .Select(CitarShell);
                 var mkdir = ssh.RunCommand(
                     "mkdir -p " + string.Join(" ", carpetas));
@@ -468,6 +495,12 @@ public class MisterLanzador : ILanzador
                     sftp.UploadFile(flujoMgl, RutaMglRemota,
                                     canOverride: true);
                 sftp.Disconnect();
+
+                // Limpieza del lanzador antiguo en la raíz de la
+                // SD (versiones anteriores lo dejaban ahí y
+                // salía en el menú principal). Solo ese fichero
+                // exacto; si fallara, se lanza igual.
+                ssh.RunCommand(ComandoLimpiarMglAntiguo());
 
                 // Y a cargar: Main lee el MGL y arranca el core.
                 progreso("Pidiendo a la MiSTer que cargue «" +

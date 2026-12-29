@@ -28,7 +28,7 @@
     <Product>Explorador CSDb</Product>
     <Description>Explorador de demos C64 de CSDb con lanzamiento en VICE</Description>
     <Company>LencioAsimov</Company>
-    <Version>1.3.2</Version>
+    <Version>1.3.3</Version>
     <!-- Sin símbolos de depuración: binario más pequeño y sin rutas
          de compilación incrustadas. -->
     <DebugType>none</DebugType>

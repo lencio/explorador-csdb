@@ -14,30 +14,6 @@ navegar sin red una colección local con la estructura
 `2026-MM/<tipo>/<fecha - nombre - grupo [id]>/` (la que se
 descarga en el HP).
 
-## Novedades de la v1.3.2
-
-- Corregido el lanzamiento de discos en la MiSTer: un `.d64`
-  (y `.g64`, `.d81`, `.t64`) ahora se **monta en la unidad #8**
-  (`type="s" index="0"` en el MGL, como pide el CONF_STR del
-  core C64) en vez de cargarse como si fuera un cartucho.
-  Carga con `LOAD"*",8,1` y `RUN` (o Shift+Esc con JiffyDOS).
-  Los `.prg`, `.crt` y `.tap` siguen cargándose por la ranura
-  `type="f" index="1"`.
-- Demos multidisco: al lanzar un disco se suben **todos los
-  discos del paquete** a la carpeta de la demo en la MiSTer
-  (`games/C64/ExploradorCSDb/<demo>/`, con sus subcarpetas).
-  Se monta en #8 solo el elegido; cuando la demo pida el
-  siguiente disco, se selecciona desde el OSD (Mount #8)
-  navegando esa carpeta.
-
-## Novedades de la v1.3.1
-
-- Corregido el fallo «Call from invalid thread» al lanzar una demo
-  en la MiSTer: los avisos de progreso del lanzamiento (que corre
-  en un hilo de fondo para no congelar la ventana) tocaban la
-  barra de estado desde ese hilo y Avalonia lo rechazaba antes de
-  conectar. Ahora los avisos saltan al hilo de la interfaz.
-
 ## Primer arranque
 
 1. Copia el ejecutable de tu plataforma donde quieras y ábrelo.
@@ -85,10 +61,17 @@ la MiSTer trae de serie:
 2. Sube por SFTP el fichero principal y los demás lanzables de
    la demo (disco 2, etc.) a
    `/media/fat/games/C64/ExploradorCSDb/<demo>/`.
-3. Sube el lanzador a `/media/fat/ExploradorCSDb.mgl` (formato
-   MGL oficial: core `_Computer/C64`, `type="f"`, `index="1"`;
-   se sobrescribe en cada lanzamiento) y pide a Main que lo
-   cargue escribiendo `load_core` en `/dev/MiSTer_cmd`.
+3. Sube el lanzador a `/media/fat/Utility/ExploradorCSDb.mgl`
+   (creando la carpeta `Utility` si no existe; formato MGL
+   oficial: core `_Computer/C64`, discos montados en la unidad
+   #8 con `type="s"`, `index="0"`, y PRG/CRT/TAP cargados con
+   `type="f"`, `index="1"`; se sobrescribe en cada lanzamiento)
+   y pide a Main que lo cargue escribiendo `load_core` en
+   `/dev/MiSTer_cmd`. El lanzador vive en **Utility**, no en la
+   raíz de la SD, para que no salga en el menú principal de
+   cores; si queda el antiguo `/media/fat/ExploradorCSDb.mgl`
+   de versiones anteriores, al lanzar se borra solo ese fichero
+   exacto y desaparece del menú raíz.
 
 Datos de conexión: botón **MiSTer…** de arriba — IP o nombre,
 puerto SSH (22), usuario y contraseña. Si no cambiaste nada en
@@ -153,7 +136,7 @@ espaciadas y respuestas cacheadas en `investigacion/`:
     con caché, la app funciona sin red.
   - Ante un **429** no reintenta en bucle: avisa en la barra de
     estado y se sigue con lo cacheado o con la carpeta local.
-  - User-Agent: `ExploradorCSDb/1.3.2 (LencioAsimov)`. CSDb pide
+  - User-Agent: `ExploradorCSDb/1.3.3 (LencioAsimov)`. CSDb pide
     además un contacto; se puede poner en el ajuste `Contacto`
     del JSON de ajustes (ver abajo) y se añade al User-Agent.
 - En las pruebas desde la nube, CSDb respondió sin antibot ni 429
@@ -176,7 +159,11 @@ espaciadas y respuestas cacheadas en `investigacion/`:
   navegar también en modo carpeta local y viceversa. La carpeta
   caché se puede cambiar con el botón **Caché…**.
 - Los ajustes recuerdan fuente, carpeta local, caché, ruta de
-  VICE y último mes.
+  VICE, último mes y tema.
+- **Tema claro / oscuro / sistema**: selector en la cabecera.
+  Por defecto claro, el aspecto de siempre; «Sistema» sigue el
+  tema del sistema operativo, también si este cambia con la
+  app abierta. La elección se guarda en los ajustes.
 
 ## Qué fichero se lanza
 

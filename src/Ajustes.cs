@@ -46,6 +46,22 @@ public class Ajustes
     // Último mes mirado en línea, "2026-11".
     public string Mes { get; set; } = "";
 
+    // Tema de la interfaz: "claro", "oscuro" o "sistema"
+    // (seguir el tema del sistema operativo). Por defecto
+    // claro, el aspecto de siempre, para no sorprender a
+    // quien ya usa la app; se cambia en la cabecera.
+    public string Tema { get; set; } = "claro";
+
+    // Deja un valor de tema válido: cualquier cosa rara que
+    // venga del JSON (o de una versión futura) cae a claro.
+    public static string NormalizarTema(string? tema) =>
+        tema?.Trim().ToLowerInvariant() switch
+        {
+            "oscuro" => "oscuro",
+            "sistema" => "sistema",
+            _ => "claro",
+        };
+
     // Destino al lanzar: "vice" (este ordenador) o "mister"
     // (la MiSTer por red). Se elige junto al botón de lanzar.
     public string DestinoLanzamiento { get; set; } = "vice";
@@ -89,7 +105,7 @@ public class Ajustes
 
     // Contacto opcional para el User-Agent que pide CSDb en sus
     // reglas del webservice (nombre del programa + cómo contactar).
-    // Vacío = solo "ExploradorCSDb/1.3.2 (LencioAsimov)".
+    // Vacío = solo "ExploradorCSDb/1.3.3 (LencioAsimov)".
     public string Contacto { get; set; } = "";
 
     // Carpeta de datos de la app (cachés y ajustes). Se puede

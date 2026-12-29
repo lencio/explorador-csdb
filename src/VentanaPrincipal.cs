@@ -36,19 +36,61 @@ namespace ExploradorCSDb;
 
 public class VentanaPrincipal : Window
 {
-    // ---------- Colores ----------
-    private static readonly IBrush Fondo = Brocha("#F4F4FA");
-    private static readonly IBrush Tarjeta = Brocha("#FFFFFF");
-    private static readonly IBrush Texto = Brocha("#14142B");
-    private static readonly IBrush Secundario = Brocha("#5A5A7A");
-    private static readonly IBrush Borde = Brocha("#D8D8EA");
-    private static readonly IBrush Cabecera = Brocha("#23235F");
-    private static readonly IBrush Acento = Brocha("#4040C0");
-    private static readonly IBrush Verde = Brocha("#1E8E4F");
-    private static readonly IBrush Rojo = Brocha("#C0392B");
+    // ---------- Colores (claro y oscuro) ----------
+    // Las brochas son siempre las MISMAS instancias: al cambiar
+    // de tema solo se les cambia el Color y toda la ventana se
+    // repinta sola, sin reconstruir controles. El tema Fluent
+    // de Avalonia (combos, buscador, listas, menús) cambia a
+    // la vez con RequestedThemeVariant. El texto de los
+    // botones de cabecera y del verde de lanzar sigue blanco
+    // fijado en su TextBlock en ambos temas (fallo de hover en
+    // macOS del 2026-12-27: no reintroducirlo).
+    private static readonly SolidColorBrush Fondo = Brocha("#F4F4FA");
+    private static readonly SolidColorBrush Tarjeta = Brocha("#FFFFFF");
+    private static readonly SolidColorBrush Texto = Brocha("#14142B");
+    private static readonly SolidColorBrush Secundario = Brocha("#5A5A7A");
+    private static readonly SolidColorBrush Borde = Brocha("#D8D8EA");
+    private static readonly SolidColorBrush Cabecera = Brocha("#23235F");
+    private static readonly SolidColorBrush Acento = Brocha("#4040C0");
+    private static readonly SolidColorBrush Verde = Brocha("#1E8E4F");
+    private static readonly SolidColorBrush Rojo = Brocha("#C0392B");
+    private static readonly SolidColorBrush SubtituloCabecera = Brocha("#B9B9E8");
+    private static readonly SolidColorBrush BotonCabeceraFondo = Brocha("#3A3A7A");
+    private static readonly SolidColorBrush BotonCabeceraActivo = Brocha("#4040C0");
+    private static readonly SolidColorBrush BotonCabeceraHover = Brocha("#46469A");
+    private static readonly SolidColorBrush BotonCabeceraPulsado = Brocha("#5555C8");
+    private static readonly SolidColorBrush BotonCabeceraDesactivado = Brocha("#B9B9E8");
+    private static readonly SolidColorBrush LanzarHover = Brocha("#25A85E");
+    private static readonly SolidColorBrush LanzarPulsado = Brocha("#177245");
 
     private static SolidColorBrush Brocha(string hex)
         => new SolidColorBrush(Color.Parse(hex));
+
+    // Aplica la paleta clara u oscura a las brochas compartidas.
+    private static void AplicarPaleta(bool oscuro)
+    {
+        void Pon(SolidColorBrush brocha, string claro, string oscuroHex) =>
+            brocha.Color = Color.Parse(oscuro ? oscuroHex : claro);
+        Pon(Fondo, "#F4F4FA", "#12121F");
+        Pon(Tarjeta, "#FFFFFF", "#1E1E33");
+        Pon(Texto, "#14142B", "#ECECF6");
+        Pon(Secundario, "#5A5A7A", "#A8A8C8");
+        Pon(Borde, "#D8D8EA", "#3A3A5E");
+        Pon(Cabecera, "#23235F", "#1A1A4A");
+        Pon(Acento, "#4040C0", "#9A9AFF");
+        Pon(Verde, "#1E8E4F", "#27AE60");
+        Pon(Rojo, "#C0392B", "#FF8A80");
+        Pon(SubtituloCabecera, "#B9B9E8", "#B9B9E8");
+        Pon(BotonCabeceraFondo, "#3A3A7A", "#2E2E66");
+        // El botón activo y el verde de lanzar llevan texto
+        // blanco: su fondo se mantiene saturado en ambos temas.
+        Pon(BotonCabeceraActivo, "#4040C0", "#4040C0");
+        Pon(BotonCabeceraHover, "#46469A", "#3D3D85");
+        Pon(BotonCabeceraPulsado, "#5555C8", "#4A4AC0");
+        Pon(BotonCabeceraDesactivado, "#B9B9E8", "#8A8AC0");
+        Pon(LanzarHover, "#25A85E", "#25A85E");
+        Pon(LanzarPulsado, "#177245", "#177245");
+    }
 
     // ---------- Estado ----------
     private readonly Ajustes _ajustes = Ajustes.Cargar();
@@ -75,6 +117,13 @@ public class VentanaPrincipal : Window
         new Button { Content = TextoBoton("En línea (CSDb)") };
     private readonly Button _botonLocal =
         new Button { Content = TextoBoton("Carpeta local") };
+    // Selector de tema de la cabecera: Claro / Oscuro / Sistema.
+    private readonly ComboBox _comboTema = new ComboBox
+    {
+        ItemsSource = new List<string> { "Claro", "Oscuro", "Sistema" },
+        MinWidth = 105,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
     private readonly ComboBox _comboMes = new ComboBox { MinWidth = 210 };
     private readonly Button _botonActualizar = new Button { Content = "Actualizar catálogo" };
     private readonly TextBox _buscador = new TextBox
@@ -112,7 +161,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brocha("#3A3A7A")),
+                new Setter(Button.BackgroundProperty, BotonCabeceraFondo),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
@@ -121,7 +170,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Acento),
+                new Setter(Button.BackgroundProperty, BotonCabeceraActivo),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
@@ -130,7 +179,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brocha("#46469A")),
+                new Setter(Button.BackgroundProperty, BotonCabeceraHover),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
@@ -139,7 +188,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brocha("#5555C8")),
+                new Setter(Button.BackgroundProperty, BotonCabeceraPulsado),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
@@ -156,7 +205,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.ForegroundProperty, Brocha("#B9B9E8")),
+                new Setter(Button.ForegroundProperty, BotonCabeceraDesactivado),
             },
         });
         Styles.Add(new Style(x => x.OfType<Button>().Class("lanzar"))
@@ -172,7 +221,7 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brocha("#25A85E")),
+                new Setter(Button.BackgroundProperty, LanzarHover),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
@@ -181,12 +230,41 @@ public class VentanaPrincipal : Window
         {
             Setters =
             {
-                new Setter(Button.BackgroundProperty, Brocha("#177245")),
+                new Setter(Button.BackgroundProperty, LanzarPulsado),
                 new Setter(Button.ForegroundProperty, Brushes.White),
             },
         });
         _botonEnLinea.Classes.Add("cabecera");
         _botonLocal.Classes.Add("cabecera");
+
+        // Tema guardado (claro por defecto) aplicado antes de
+        // construir la ventana; si es «Sistema», se sigue al SO
+        // también cuando este cambie con la app abierta.
+        _ajustes.Tema = Ajustes.NormalizarTema(_ajustes.Tema);
+        AplicarTema();
+        if (Application.Current != null)
+            Application.Current.ActualThemeVariantChanged += (_, _) =>
+            {
+                if (_ajustes.Tema == "sistema") AplicarPaleta(EsOscuroEfectivo());
+            };
+        _comboTema.SelectedIndex = _ajustes.Tema switch
+        {
+            "oscuro" => 1,
+            "sistema" => 2,
+            _ => 0,
+        };
+        _comboTema.SelectionChanged += (_, _) =>
+        {
+            _ajustes.Tema = _comboTema.SelectedIndex switch
+            {
+                1 => "oscuro",
+                2 => "sistema",
+                _ => "claro",
+            };
+            _ajustes.Guardar();
+            AplicarTema();
+            Estado("Tema " + _ajustes.Tema + " aplicado y guardado.");
+        };
 
         Title = "Explorador CSDb — demos C64";
         // Icono de la ventana: logo oficial de CSDb sobre el azul
@@ -217,6 +295,31 @@ public class VentanaPrincipal : Window
         ActualizarBotonesFuente();
 
         Opened += async (_, _) => await CargarFuenteAsync(forzarRed: false);
+    }
+
+    // ---------- Tema claro / oscuro / sistema ----------
+
+    // ¿Toca oscuro de verdad? Oscuro siempre; Sistema según
+    // lo que diga el SO ahora mismo; Claro nunca.
+    private bool EsOscuroEfectivo() => _ajustes.Tema switch
+    {
+        "oscuro" => true,
+        "sistema" => Application.Current?.ActualThemeVariant ==
+                     ThemeVariant.Dark,
+        _ => false,
+    };
+
+    // Pone la variante Fluent y la paleta propia a juego.
+    private void AplicarTema()
+    {
+        if (Application.Current != null)
+            Application.Current.RequestedThemeVariant = _ajustes.Tema switch
+            {
+                "oscuro" => ThemeVariant.Dark,
+                "sistema" => ThemeVariant.Default,
+                _ => ThemeVariant.Light,
+            };
+        AplicarPaleta(EsOscuroEfectivo());
     }
 
     // ---------- Construcción del diseño ----------
@@ -321,7 +424,7 @@ public class VentanaPrincipal : Window
         titulos.Children.Add(new TextBlock
         {
             Text = "Demos C64 de csdb.dk · doble clic para lanzar en VICE o en la MiSTer",
-            FontSize = 12, Foreground = Brocha("#B9B9E8"),
+            FontSize = 12, Foreground = SubtituloCabecera,
         });
         panel.Children.Add(titulos);
 
@@ -346,6 +449,7 @@ public class VentanaPrincipal : Window
         botones.Children.Add(botonCache);
         botones.Children.Add(botonVice);
         botones.Children.Add(botonMister);
+        botones.Children.Add(_comboTema);
         DockPanel.SetDock(botones, Dock.Right);
         panel.Children.Add(botones);
         return panel;

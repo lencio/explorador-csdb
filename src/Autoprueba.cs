@@ -612,10 +612,34 @@ public static class Autoprueba
         Comprobar(MisterLanzador.SanearRutaRelativa(
                       "../fuera\\..\\disco1.d64") == "fuera/disco1.d64",
             "ruta remota saneada sin .. ni barras invertidas");
-        Comprobar(MisterLanzador.ComandoLoadCore() ==
-                  "echo 'load_core /media/fat/ExploradorCSDb.mgl' " +
+        Comprobar(MisterLanzador.RutaMglRemota ==
+                  "/media/fat/Utility/ExploradorCSDb.mgl" &&
+                  MisterLanzador.ComandoLoadCore() ==
+                  "echo 'load_core " +
+                  "/media/fat/Utility/ExploradorCSDb.mgl' " +
                   "> /dev/MiSTer_cmd",
-            "comando load_core exacto");
+            "lanzador en Utility, no en la raíz de la SD");
+        Comprobar(MisterLanzador.ComandoLimpiarMglAntiguo() ==
+                  "rm -f '/media/fat/ExploradorCSDb.mgl'",
+            "limpieza: solo el .mgl antiguo exacto de la raíz");
+        Comprobar(!MisterLanzador.ComandoLimpiarMglAntiguo()
+                      .Contains("*") &&
+                  !MisterLanzador.ComandoLimpiarMglAntiguo()
+                      .Contains("-r"),
+            "limpieza sin comodines ni recursivo: nada más se borra");
+        // Tema: por defecto claro; oscuro/sistema se respetan
+        // y cualquier valor raro cae a claro. Y viaja en JSON.
+        Comprobar(new Ajustes().Tema == "claro" &&
+                  Ajustes.NormalizarTema("oscuro") == "oscuro" &&
+                  Ajustes.NormalizarTema(" Sistema ") == "sistema" &&
+                  Ajustes.NormalizarTema("morado") == "claro" &&
+                  Ajustes.NormalizarTema(null) == "claro",
+            "tema: claro por defecto, valores raros a claro");
+        var ajustesTema = System.Text.Json.JsonSerializer
+            .Deserialize<Ajustes>(System.Text.Json.JsonSerializer
+                .Serialize(new Ajustes { Tema = "oscuro" }))!;
+        Comprobar(ajustesTema.Tema == "oscuro",
+            "tema guardado y releído del JSON");
         Comprobar(MisterLanzador.ComandoComprobarCore("_Computer/C64") ==
                   "ls '/media/fat/_Computer/C64'*.rbf 2>/dev/null",
             "comando de comprobación del core");
