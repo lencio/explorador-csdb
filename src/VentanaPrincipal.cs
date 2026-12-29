@@ -3,14 +3,15 @@
 //
 // Distribución:
 //   - Cabecera azul oscuro (guiño al C64): título, fuente
-//     (en línea / carpeta local) y botones de carpeta, caché y VICE.
+//     (en línea / carpeta local) y botones de carpeta, caché,
+//     VICE y MiSTer (diálogo de conexión por red).
 //   - Barra de herramientas: mes (en línea) o filtro de mes
 //     (local), buscador, filtro de tipo y de grupo, contador.
 //   - Izquierda: lista de demos. Doble clic = descargar si hace
-//     falta y lanzar en VICE.
+//     falta y lanzar en el destino elegido (VICE o MiSTer).
 //   - Derecha: ficha de la demo seleccionada con captura (en
-//     línea), datos, créditos, botones de lanzar/descargar/ficha
-//     web y lista de ficheros o enlaces de descarga.
+//     línea), datos, créditos, selector de destino y botones de
+//     lanzar/descargar/ficha web, y lista de ficheros o enlaces.
 //   - Barra de estado abajo: qué está pasando y errores claros.
 
 using System;
@@ -51,7 +52,8 @@ public class VentanaPrincipal : Window
     // ---------- Estado ----------
     private readonly Ajustes _ajustes = Ajustes.Cargar();
     private readonly ClienteCsdb _cliente;
-    private readonly ViceLanzador _lanzador;
+    private readonly ViceLanzador _lanzadorVice;
+    private readonly MisterLanzador _lanzadorMister;
     private List<Demo> _demos = new List<Demo>();       // cargadas (mes o local)
     private Demo? _seleccionada;
     private bool _ocupado;                              // descargando/lanzando
@@ -95,12 +97,13 @@ public class VentanaPrincipal : Window
     public VentanaPrincipal()
     {
         _cliente = new ClienteCsdb(_ajustes);
-        _lanzador = new ViceLanzador(_ajustes);
+        _lanzadorVice = new ViceLanzador(_ajustes);
+        _lanzadorMister = new MisterLanzador(_ajustes);
 
         // Estilos de los botones de la cabecera oscura y del botón
         // verde de lanzar. Sin esto, el tema Fluent pone el texto
         // en negro al pulsar/enfocar el botón y el nombre deja de
-        // leerse sobre el fondo oscuro (visto el
+        // leerse sobre el fondo oscuro (se vio el
         // 2026-12-27 con el botón «Carpeta…»). El texto va blanco
         // en todos los estados: normal, ratón encima, pulsado,
         // enfocado y desactivado.
@@ -316,7 +319,7 @@ public class VentanaPrincipal : Window
         });
         titulos.Children.Add(new TextBlock
         {
-            Text = "Demos C64 de csdb.dk · doble clic para lanzar en VICE",
+            Text = "Demos C64 de csdb.dk · doble clic para lanzar en VICE o en la MiSTer",
             FontSize = 12, Foreground = Brocha("#B9B9E8"),
         });
         panel.Children.Add(titulos);
@@ -333,12 +336,15 @@ public class VentanaPrincipal : Window
         botonCache.Click += (_, _) => MostrarMenuCache(botonCache);
         var botonVice = BotonCabecera("VICE…");
         botonVice.Click += (_, _) => MostrarMenuVice(botonVice);
+        var botonMister = BotonCabecera("MiSTer…");
+        botonMister.Click += async (_, _) => await MostrarDialogoMisterAsync();
 
         botones.Children.Add(_botonEnLinea);
         botones.Children.Add(_botonLocal);
         botones.Children.Add(botonCarpeta);
         botones.Children.Add(botonCache);
         botones.Children.Add(botonVice);
+        botones.Children.Add(botonMister);
         DockPanel.SetDock(botones, Dock.Right);
         panel.Children.Add(botones);
         return panel;
@@ -483,7 +489,7 @@ public class VentanaPrincipal : Window
             RefrescarLista();
             Estado(_demos.Count + " demos de " + Formato.NombreMes(mes) +
                    " en CSDb. Selecciona una para ver su ficha; " +
-                   "doble clic la descarga y la lanza en VICE.");
+                   "doble clic la descarga y la lanza.");
             SeleccionarDemoArranque();
         }
         catch (CsdbException ex)
@@ -719,13 +725,43 @@ public class VentanaPrincipal : Window
             Orientation = Orientation.Horizontal, Spacing = 8,
             Margin = new Thickness(0, 6, 0, 2),
         };
+        // Selector de destino: VICE en este ordenador o la
+        // MiSTer por red. Se recuerda en los ajustes y el botón
+        // verde dice siempre dónde va a lanzar.
+        var textoLanzar = new TextBlock
+        {
+            Foreground = Brushes.White, FontWeight = FontWeight.SemiBold,
+        };
+        void ActualizarTextoLanzar() => textoLanzar.Text =
+            _ajustes.DestinoLanzamiento == "mister"
+                ? "▶  Lanzar en MiSTer"
+                : "▶  Lanzar en VICE";
+        ActualizarTextoLanzar();
+        var comboDestino = new ComboBox
+        {
+            ItemsSource = new List<string> { "VICE", "MiSTer" },
+            SelectedIndex = _ajustes.DestinoLanzamiento == "mister" ? 1 : 0,
+            MinWidth = 110,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        comboDestino.SelectionChanged += (_, _) =>
+        {
+            _ajustes.DestinoLanzamiento =
+                comboDestino.SelectedIndex == 1 ? "mister" : "vice";
+            _ajustes.Guardar();
+            ActualizarTextoLanzar();
+            Estado(_ajustes.DestinoLanzamiento == "mister"
+                ? "Destino: MiSTer" +
+                  (_ajustes.MisterHost.Length > 0
+                      ? " (" + _ajustes.MisterHost + ")."
+                      : ". Configura su IP con el botón «MiSTer…».")
+                : "Destino: VICE en este ordenador.");
+        };
+        acciones.Children.Add(comboDestino);
+
         var botonLanzar = new Button
         {
-            Content = new TextBlock
-            {
-                Text = "▶  Lanzar en VICE", Foreground = Brushes.White,
-                FontWeight = FontWeight.SemiBold,
-            },
+            Content = textoLanzar,
             Padding = new Thickness(14, 8),
         };
         botonLanzar.Classes.Add("lanzar"); // verde, texto siempre blanco
@@ -767,7 +803,7 @@ public class VentanaPrincipal : Window
                 TextWrapping = TextWrapping.Wrap,
             });
             _detalle.Children.Add(TituloSeccion(
-                "Ficheros (doble clic en uno lanzable lo abre en VICE)"));
+                "Ficheros (doble clic en uno lanzable lo lanza en el destino elegido)"));
             var listaFicheros = new ListBox
             {
                 ItemsSource = demo.Ficheros,
@@ -789,7 +825,7 @@ public class VentanaPrincipal : Window
                         Descompresor.EsComprimido(fichero.RutaRelativa))
                         await LanzarAsync(demo, fichero);
                     else Estado("«" + fichero.RutaRelativa +
-                                "» no es un formato que VICE lance directamente.");
+                                "» no es un formato lanzable directamente.");
                 }
             };
             _detalle.Children.Add(listaFicheros);
@@ -864,8 +900,9 @@ public class VentanaPrincipal : Window
         }
     }
 
-    // Lanza la demo en VICE: si viene del catálogo y no está en la
-    // caché, primero la descarga. fichero concreto o el principal.
+    // Lanza la demo en el destino elegido (VICE o MiSTer): si
+    // viene del catálogo y no está en la caché, primero la
+    // descarga. fichero concreto o el principal.
     private async Task LanzarAsync(Demo demo, FicheroDemo? fichero)
     {
         if (_ocupado) return;
@@ -899,20 +936,51 @@ public class VentanaPrincipal : Window
             if (fichero == null)
             {
                 EstadoError("«" + demo.Nombre +
-                            "» no trae ningún fichero lanzable en VICE " +
+                            "» no trae ningún fichero lanzable " +
                             "(.prg, .d64, .crt, .tap…).");
                 return;
             }
 
-            string? error = _lanzador.Lanzar(demo, fichero);
+            bool enMister = _ajustes.DestinoLanzamiento == "mister";
+            if (enMister && _ajustes.MisterHost.Trim().Length == 0)
+            {
+                // Primera vez: pedir IP/usuario/contraseña en el
+                // diálogo antes de intentar nada por red.
+                Estado("Configura la MiSTer para poder lanzar en ella.");
+                await MostrarDialogoMisterAsync();
+                if (_ajustes.MisterHost.Trim().Length == 0) return;
+            }
+
+            ILanzador lanzador = enMister
+                ? _lanzadorMister
+                : _lanzadorVice;
+            string? error = await lanzador.LanzarAsync(demo, fichero, Estado);
             if (error != null)
             {
                 EstadoError(error);
                 return;
             }
-            string vice = _lanzador.RutaVice ?? "x64sc";
-            Estado("Lanzada «" + demo.Nombre + "» en VICE: " +
-                   ViceLanzador.ComandoTexto(vice, fichero.RutaCompleta));
+            if (enMister)
+            {
+                // Honestidad sobre el arranque: .prg/.crt arrancan
+                // solos; disco/cinta quedan montados y hay que
+                // cargar a mano en el C64 de la MiSTer.
+                Estado(MisterLanzador.ArrancaSolo(fichero.RutaRelativa)
+                    ? "Lanzada «" + demo.Nombre + "» en la MiSTer (" +
+                      _ajustes.MisterHost.Trim() + "): " +
+                      fichero.RutaRelativa
+                    : "«" + demo.Nombre + "» está en la MiSTer (" +
+                      _ajustes.MisterHost.Trim() + ") con " +
+                      fichero.RutaRelativa + " montado. El C64 no " +
+                      "autoarranca discos/cintas: teclea " +
+                      "LOAD\"*\",8,1 y RUN (o Shift+Esc con JiffyDOS).");
+            }
+            else
+            {
+                string vice = _lanzadorVice.RutaVice ?? "x64sc";
+                Estado("Lanzada «" + demo.Nombre + "» en VICE: " +
+                       ViceLanzador.ComandoTexto(vice, fichero.RutaCompleta));
+            }
         }
         catch (CsdbException ex)
         {
@@ -989,9 +1057,196 @@ public class VentanaPrincipal : Window
         menu.ShowAt(boton);
     }
 
+
+    // Diálogo de conexión a la MiSTer: IP, puerto, usuario y
+    // contraseña SSH, y ruta del core C64. La contraseña se
+    // escribe oculta y se guarda cifrada en el ajustes.json
+    // local (clave separada, ver CifradoContrasena.cs); nunca
+    // se muestra en claro al reabrir (el campo va con puntos)
+    // ni sale en mensajes.
+    private async Task MostrarDialogoMisterAsync()
+    {
+        var campoHost = new TextBox
+        {
+            Text = _ajustes.MisterHost,
+            Watermark = "IP o nombre, p. ej. 192.168.1.50",
+        };
+        var campoPuerto = new TextBox
+        {
+            Text = _ajustes.MisterPuerto.ToString(),
+            Watermark = "22",
+        };
+        var campoUsuario = new TextBox
+        {
+            Text = _ajustes.MisterUsuario,
+            Watermark = "root",
+        };
+        var campoContrasena = new TextBox
+        {
+            Text = _ajustes.MisterContrasena,
+            PasswordChar = '•',
+            Watermark = "Contraseña SSH de la MiSTer",
+        };
+        var campoCore = new TextBox
+        {
+            Text = _ajustes.MisterCoreC64,
+            Watermark = "_Computer/C64",
+        };
+        var mensaje = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, FontSize = 12,
+            Foreground = Secundario,
+            Text = _ajustes.MisterContrasenaError ??
+                   "La MiSTer trae SSH de serie. Si no cambiaste " +
+                   "nada, el usuario es root y la contraseña es la " +
+                   "de fábrica que documenta MiSTer. La contraseña " +
+                   "se guarda cifrada en tu ajustes.json local, " +
+                   "con la clave en un fichero separado.",
+        };
+
+        // Lee los campos a los ajustes (sin guardar aún) y
+        // devuelve el error de validación, si lo hay.
+        string? LeerCampos()
+        {
+            _ajustes.MisterHost = (campoHost.Text ?? "").Trim();
+            _ajustes.MisterUsuario = (campoUsuario.Text ?? "").Trim();
+            _ajustes.MisterContrasena = campoContrasena.Text ?? "";
+            _ajustes.MisterCoreC64 = (campoCore.Text ?? "").Trim();
+            if (!int.TryParse((campoPuerto.Text ?? "").Trim(),
+                              out int puerto))
+                return "El puerto debe ser un número (el normal es 22).";
+            _ajustes.MisterPuerto = puerto;
+            return MisterLanzador.Validar(_ajustes);
+        }
+
+        var dialogo = new Window
+        {
+            Title = "MiSTer — conexión por red",
+            Width = 460, Height = 520,
+            MinWidth = 420, MinHeight = 480,
+            Background = Fondo,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+
+        var botonProbar = new Button { Content = "Probar conexión" };
+        botonProbar.Click += async (_, _) =>
+        {
+            string? error = LeerCampos();
+            if (error != null)
+            {
+                mensaje.Text = error;
+                mensaje.Foreground = Rojo;
+                return;
+            }
+            botonProbar.IsEnabled = false;
+            mensaje.Text = "Conectando con " + _ajustes.MisterHost + "…";
+            mensaje.Foreground = Secundario;
+            var (errorConexion, mensajeOk) =
+                await _lanzadorMister.ProbarConexionAsync();
+            botonProbar.IsEnabled = true;
+            mensaje.Text = errorConexion ?? mensajeOk ?? "";
+            mensaje.Foreground = errorConexion != null ? Rojo : Verde;
+            if (errorConexion == null) _ajustes.Guardar();
+        };
+
+        var botonGuardar = new Button
+        {
+            Content = new TextBlock
+            {
+                Text = "Guardar", Foreground = Brushes.White,
+                FontWeight = FontWeight.SemiBold,
+            },
+            Padding = new Thickness(16, 7),
+        };
+        botonGuardar.Classes.Add("lanzar");
+        botonGuardar.Click += (_, _) =>
+        {
+            string? error = LeerCampos();
+            if (error != null)
+            {
+                mensaje.Text = error;
+                mensaje.Foreground = Rojo;
+                return;
+            }
+            if (!_ajustes.Guardar())
+            {
+                mensaje.Text = _ajustes.MisterContrasenaError ??
+                    "No pude guardar los ajustes (¿carpeta de " +
+                    "solo lectura?).";
+                mensaje.Foreground = Rojo;
+                return;
+            }
+            Estado("Datos de la MiSTer guardados (" +
+                   _ajustes.MisterHost + "). Elige destino MiSTer " +
+                   "junto al botón de lanzar.");
+            dialogo.Close();
+        };
+
+        var botonCancelar = new Button { Content = "Cancelar" };
+        botonCancelar.Click += (_, _) => dialogo.Close();
+
+        // La huella SSH se fija en la primera conexión; borrarla
+        // es la salida si se reinstala la MiSTer o cambia la SD.
+        var botonHuella = new Button
+        {
+            Content = _ajustes.MisterHuellaHost.Length > 0
+                ? "Borrar huella SSH guardada"
+                : "Huella SSH: se fijará en la primera conexión",
+            IsEnabled = _ajustes.MisterHuellaHost.Length > 0,
+        };
+        botonHuella.Click += (_, _) =>
+        {
+            _ajustes.MisterHuellaHost = "";
+            _ajustes.Guardar();
+            botonHuella.Content =
+                "Huella SSH: se fijará en la primera conexión";
+            botonHuella.IsEnabled = false;
+            mensaje.Text = "Huella borrada. La próxima conexión " +
+                           "fijará la nueva.";
+            mensaje.Foreground = Secundario;
+        };
+
+        TextBlock Etiqueta(string texto) => new TextBlock
+        {
+            Text = texto, FontSize = 13,
+            FontWeight = FontWeight.SemiBold, Foreground = Texto,
+        };
+
+        var panel = new StackPanel { Spacing = 7, Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Lanzar demos en la MiSTer", FontSize = 18,
+            FontWeight = FontWeight.Bold, Foreground = Texto,
+        });
+        panel.Children.Add(Etiqueta("IP o nombre de la MiSTer"));
+        panel.Children.Add(campoHost);
+        panel.Children.Add(Etiqueta("Puerto SSH"));
+        panel.Children.Add(campoPuerto);
+        panel.Children.Add(Etiqueta("Usuario"));
+        panel.Children.Add(campoUsuario);
+        panel.Children.Add(Etiqueta("Contraseña"));
+        panel.Children.Add(campoContrasena);
+        panel.Children.Add(Etiqueta("Core C64 en la SD (sin extensión)"));
+        panel.Children.Add(campoCore);
+        panel.Children.Add(mensaje);
+        panel.Children.Add(botonHuella);
+        var botones = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+        botones.Children.Add(botonProbar);
+        botones.Children.Add(botonCancelar);
+        botones.Children.Add(botonGuardar);
+        panel.Children.Add(botones);
+        dialogo.Content = new ScrollViewer { Content = panel };
+        await dialogo.ShowDialog(this);
+    }
+
     private void MostrarMenuVice(Button boton)
     {
-        string? detectado = _lanzador.RutaVice;
+        string? detectado = _lanzadorVice.RutaVice;
         var menu = new MenuFlyout();
         var elegir = new MenuItem
         {
@@ -1011,7 +1266,7 @@ public class VentanaPrincipal : Window
             // Confirmar al momento si de esa ruta sale un VICE
             // usable (en macOS se elige el paquete x64sc.app y el
             // ejecutable va dentro), para no descubrirlo al lanzar.
-            string? resuelto = _lanzador.RutaVice;
+            string? resuelto = _lanzadorVice.RutaVice;
             Estado(resuelto != null
                 ? "VICE manual: " + resuelto
                 : "Ojo: en «" + _ajustes.RutaVice +
@@ -1027,7 +1282,7 @@ public class VentanaPrincipal : Window
         {
             _ajustes.RutaVice = "";
             _ajustes.Guardar();
-            string? ruta = _lanzador.RutaVice;
+            string? ruta = _lanzadorVice.RutaVice;
             Estado(ruta != null
                 ? "VICE autodetectado: " + ruta
                 : "VICE no encontrado en el PATH ni en las rutas típicas. " +

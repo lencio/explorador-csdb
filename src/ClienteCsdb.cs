@@ -10,8 +10,8 @@
 //     evento, créditos, captura y enlaces de descarga internos.
 //     Solo se pide al seleccionar la demo, nunca en ráfaga.
 //   - Descarga al lanzar: los ficheros internos de la ficha, a la
-//     caché local con la misma estructura que la colección local,
-//     descomprimiendo .zip/.tar.gz/.tgz/.tar/.gz (Descompresor.cs).
+//     caché local con la misma estructura que la colección del HP,
+//     descomprimiendo .zip/.tar.gz/.tgz/.tar/.rar/.7z/.gz (Descompresor.cs).
 //
 // Prudencia obligatoria (CSDb limita y devuelve 429 si se le
 // martillea; sus reglas del webservice piden User-Agent propio con
@@ -65,8 +65,8 @@ public class ClienteCsdb
         // User-Agent propio, como piden las reglas del webservice.
         string contacto = ajustes.Contacto.Trim();
         string ua = contacto.Length > 0
-            ? "ExploradorCSDb/1.2 (LencioAsimov; " + contacto + ")"
-            : "ExploradorCSDb/1.2 (LencioAsimov)";
+            ? "ExploradorCSDb/1.3 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.3 (LencioAsimov)";
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
     }
 
@@ -459,7 +459,7 @@ public class ClienteCsdb
 
     // Descarga los ficheros internos de la demo a la caché local
     // (estructura compatible con la colección), descomprime los
-    // comprimidos (.zip/.tar.gz/.tgz/.tar/.gz) y
+    // comprimidos (.zip/.tar.gz/.tgz/.tar/.rar/.7z/.gz) y
     // escribe el info.txt. Si ya estaba descargada, no pide nada.
     // progreso recibe mensajes para la barra de estado.
     public async Task DescargarDemoAsync(Demo demo, Action<string> progreso)
@@ -505,7 +505,7 @@ public class ClienteCsdb
             lineasInfo.Add("  " + nombre);
 
             // Los comprimidos se extraen en la misma carpeta
-            // (.zip, .tar.gz, .tgz, .tar y .gz suelto, con
+            // (.zip, .tar.gz, .tgz, .tar, .rar, .7z y .gz suelto, con
             // protección contra rutas que salgan de ella).
             if (Descompresor.EsComprimido(nombre))
             {

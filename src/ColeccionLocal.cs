@@ -1,6 +1,6 @@
 // ColeccionLocal.cs
 // Lectura de una colección local con la estructura que se descarga
-// local (y que la propia caché de la app reproduce):
+// en el HP (y que la propia caché de la app reproduce):
 //
 //   <raíz>/2026-11/C64 Demo/2026-11-01 - Nombre - Grupo [265512]/
 //       info.txt + ficheros de la release (comprimidos ya

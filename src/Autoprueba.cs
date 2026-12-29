@@ -4,8 +4,9 @@
 //   ExploradorCSDb --autoprueba [carpetaCSDB]
 //     Sin red: parsea un listado y una ficha de ejemplo incrustados,
 //     comprueba el criterio de fichero principal, la construcción
-//     del comando de VICE, la descompresión (zip, .gz, .tar.gz)
-//     y el escaneo de
+//     del comando de VICE, la descompresión (zip, .gz, .tar.gz,
+//     .rar, .7z), la lógica MiSTer (MGL, validación, rutas) y el
+//     escaneo de
 //     una colección local (la carpeta dada, o una sintética).
 //     Imprime conteos por mes/tipo. Código 0 si todo va bien.
 //
@@ -53,6 +54,9 @@ public static class Autoprueba
         ProbarComandoVice();
         ProbarExtraccionZip();
         ProbarDescompresionGzTar();
+        ProbarDescompresionRar7z();
+        ProbarCifradoContrasena();
+        ProbarMister();
         ProbarEscaneoLocal(carpetaLocal);
         Console.WriteLine("Resultado: " + _bien + " bien, " + _mal + " mal.");
         return _mal == 0 ? 0 : 1;
@@ -332,6 +336,301 @@ public static class Autoprueba
         {
             Directory.Delete(temporal, recursive: true);
         }
+    }
+
+
+    // Descompresión .rar/.7z con archivos reales incrustados en
+    // base64 (creados con RAR y 7-Zip oficiales; dentro van
+    // demo/programa.prg de 152 bytes y demo/disco1.d64 de
+    // 174848). Se comprueba extracción, tamaños, marca de «ya
+    // descomprimido» y que repetir no re-extrae.
+    private static void ProbarDescompresionRar7z()
+    {
+        Console.WriteLine("Descompresión .rar / .7z:");
+        const string rarBase64 =
+            "UmFyIRoHAQDKCwyNDAEFCAAHAQGAgICAAH20WNwvAgMLoAAEmAGwgwLqmPomgAsBEWRlbW8vcHJvZ3JhbWEucHJnCgMTcXEza3DAcBrHgB0kBC+zIc2GfFVP/RFEG/zNhHZ9aWcqrBQzeUwPLurhN2UvAgMLsIIABIDWCrCDAhAEPL2ACwEPZGVtby9kaXNjbzEuZDY0CgMTcXEzazQiCxvKvSwBQgTxNE9TAvp7r/rFC7FHBBilBVhmdbx/D+lx2kKrE3vkTLUdhe5Wvydz0/YnNEFOW2h1go+cqbbD0N3q8Xv/hadI6owtz3EStFX3mTrcfb9H1JjNATVpndIGOm6i1ws/c6fD7v2WHKMpsDa9Q8pQ113kavF2vP9CUyP0xZZnOAjZqntMHO2+jwe39FZwiqS+2PMNJ0FbdY+pw9nzfMkMT5LWGVyf4yZprPAzdrn7/s/JUboiivNbxCyU/WXONp8HY8vy/5gepSuyOL9FzFLZX+Zs83e9f4KTZDUF1qd4SRnqu4xdLf6/k+P+LzxJVmNwfYqXpLG+y9jl7vq+5QaoSeuNLtByE7VW+Jo7xH/cAAAACDmkf9wAAAAIV8R/3AAAAAhXxH/cAAAACFfAHXdWUQMFBAA=";
+        const string sieteZBase64 =
+            "N3q8ryccAAQ39o2f4AEAAAAAAAAjAAAAAAAAAIodV0niq5cBV10AAAO4A7IN17+ygW03NQCk/OKnDa8gtpGDh5oRlKDhTQxzSoJv6nH332qZ+qjaMjx+207+Xln5iKzDEE3GByzK6hsiok0Gb0artQUfEUS6XQnHkryCEH4mV/wlXLB9Uj/ZDYJi0nKsqBhGIo8USrhAusCut1IIDmGbz09HHTzGKi8wE9a0UfUVXecqwuRYVytlKSZ/dFkbfd7lDMA73ksHh/uoldEQ40X8BzBumrXAQKo7ThlG+ObeHGrXGA9ZHtjME4UCKo3OOS7PlHEQqyyC0SI4pAtlLqV8FRWCIvRhYzZsyq/lUt8Cw2STag2aM6bzjXHhLTuQlXiRgwNlN+45Z54Z0Ba5vkoqpyT8EsmQs5a3hm1qz7ihSTtj6nWM/kMTK8scdBdU7puNw1m+pggnpZYj1ZLMk+wLFzfSfqA92FF2JbFuHKEMdtA/aH29l8xOE2DYOAQAAAAAAIEzB64P1TnsvNck0/6zcBaxayIiL9MydYwk0dLXBZBbZLqBmRr51RGllyA6MPOuy/GvG8O3ADC6AjIL1g0xT7g38RZYxzrL2xp7vvUC8D/I7Frzg+cpGHJTMEEf0VKp/nkQQ+REx9oTKwfnfFDmxE7QVV/naatJH4GNb4pJAAAXBoFfAQmAgQAHCwEAASMDAQEFXQAQAAAMgKYKAcPsjE0AAA==";
+
+        foreach (var (nombre, base64) in new[]
+                 { ("demo.rar", rarBase64), ("demo.7z", sieteZBase64) })
+        {
+            string temporal = Path.Combine(Path.GetTempPath(),
+                "explorador-csdb-autoprueba-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temporal);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(temporal, nombre),
+                    Convert.FromBase64String(base64));
+                var extraidos = Descompresor.DescomprimirPendientes(temporal);
+                string prg = Path.Combine(temporal, "demo", "programa.prg");
+                string d64 = Path.Combine(temporal, "demo", "disco1.d64");
+                Comprobar(extraidos.Count == 2 && File.Exists(prg) &&
+                          new FileInfo(prg).Length == 152 &&
+                          File.Exists(d64) &&
+                          new FileInfo(d64).Length == 174848,
+                    nombre + " extraído con subcarpeta (.prg + .d64)");
+                Comprobar(File.Exists(Path.Combine(temporal,
+                              Descompresor.PrefijoMarca + nombre)),
+                    nombre + " deja marca de ya descomprimido");
+                Comprobar(Descompresor.DescomprimirPendientes(temporal)
+                              .Count == 0,
+                    "repetir no re-extrae el " + nombre + " (marca)");
+                Comprobar(ColeccionLocal.ListarFicheros(temporal)
+                              .Any(f => f.EsLanzable &&
+                                   f.RutaRelativa.EndsWith("disco1.d64")),
+                    "el .d64 del " + nombre + " cuenta como lanzable");
+            }
+            finally
+            {
+                Directory.Delete(temporal, recursive: true);
+            }
+        }
+        Comprobar(Descompresor.EsComprimido("demo.RAR") &&
+                  Descompresor.EsComprimido("demo.7z") &&
+                  !Descompresor.EsComprimido("demo.lha"),
+            ".rar/.7z son comprimidos conocidos; .lha no");
+    }
+
+    // Contraseña MiSTer cifrada en el JSON con clave separada
+    // (AES-GCM): ida y vuelta, el JSON no lleva el claro ni su
+    // base64 trivial, la clave va en otro fichero con permisos
+    // 600, y manipulado/clave errónea/clave ausente fallan de
+    // forma controlada. También la migración de un JSON antiguo
+    // con la contraseña en claro.
+    private static void ProbarCifradoContrasena()
+    {
+        Console.WriteLine("Contraseña MiSTer cifrada (AES-GCM, clave separada):");
+        const string contrasena = "ContrasenaDePrueba-123";
+        string temporal = Path.Combine(Path.GetTempPath(),
+            "explorador-csdb-cifrado-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporal);
+        string rutaClave = Path.Combine(temporal,
+            CifradoContrasena.NombreFicheroClave);
+        try
+        {
+            // Ida y vuelta directa y nonce distinto cada vez.
+            string cifrada1 = CifradoContrasena.Cifrar(contrasena, rutaClave);
+            string cifrada2 = CifradoContrasena.Cifrar(contrasena, rutaClave);
+            Comprobar(cifrada1.StartsWith("v1:") &&
+                      CifradoContrasena.Descifrar(cifrada1, rutaClave) ==
+                          contrasena,
+                "cifrar/descifrar ida y vuelta");
+            Comprobar(cifrada1 != cifrada2 &&
+                      CifradoContrasena.Descifrar(cifrada2, rutaClave) ==
+                          contrasena,
+                "nonce aleatorio: dos cifrados distintos, ambos válidos");
+            Comprobar(!cifrada1.Contains(contrasena) &&
+                      !cifrada1.Contains(Convert.ToBase64String(
+                          System.Text.Encoding.UTF8.GetBytes(contrasena))),
+                "el cifrado no lleva el claro ni su base64 trivial");
+
+            // Manipulado: cambiar un carácter del paquete debe
+            // fallar la etiqueta GCM, de forma controlada.
+            char[] tocada = cifrada1.ToCharArray();
+            int pos = tocada.Length - 5;
+            tocada[pos] = tocada[pos] == 'A' ? 'B' : 'A';
+            bool falloControlado = false;
+            try
+            {
+                CifradoContrasena.Descifrar(new string(tocada), rutaClave);
+            }
+            catch (InvalidOperationException) { falloControlado = true; }
+            Comprobar(falloControlado,
+                "cifrado manipulado: error controlado, sin descifrar");
+
+            // Clave errónea: otro fichero de clave no descifra.
+            string rutaClaveMala = Path.Combine(temporal, "otra-clave.key");
+            File.WriteAllBytes(rutaClaveMala,
+                RandomNumberGenerator.GetBytes(32));
+            falloControlado = false;
+            try { CifradoContrasena.Descifrar(cifrada1, rutaClaveMala); }
+            catch (InvalidOperationException) { falloControlado = true; }
+            Comprobar(falloControlado,
+                "clave errónea: error controlado, sin descifrar");
+
+            // Nivel Ajustes: guardar y releer el JSON de verdad,
+            // en una carpeta de datos temporal. Si junto al
+            // ejecutable hubiera un ajustes.json portable real,
+            // no se toca: se salta esta parte.
+            string portable = Path.Combine(AppContext.BaseDirectory,
+                                           "ajustes.json");
+            if (File.Exists(portable))
+            {
+                Console.WriteLine("  (ajustes.json portable junto al " +
+                    "ejecutable: no se toca, parte de fichero saltada)");
+                return;
+            }
+            string? datosAntes = Environment.GetEnvironmentVariable(
+                "EXPLORADORCSDB_DATOS");
+            Environment.SetEnvironmentVariable(
+                "EXPLORADORCSDB_DATOS", temporal);
+            try
+            {
+                var ajustes = new Ajustes
+                {
+                    MisterHost = "192.168.1.50",
+                    MisterUsuario = "root",
+                    MisterContrasena = contrasena,
+                };
+                Comprobar(ajustes.Guardar(), "ajustes guardados");
+                string rutaJson = Ajustes.RutaAjustes;
+                string json = File.ReadAllText(rutaJson);
+                Comprobar(!json.Contains(contrasena) &&
+                          !json.Contains(Convert.ToBase64String(
+                              System.Text.Encoding.UTF8.GetBytes(
+                                  contrasena))) &&
+                          json.Contains("MisterContrasenaCifrada") &&
+                          json.Contains("v1:"),
+                    "el JSON guardado no lleva la contraseña en claro");
+                string claveJuntoAlJson =
+                    CifradoContrasena.RutaClavePara(rutaJson);
+                Comprobar(claveJuntoAlJson != rutaJson &&
+                          File.Exists(claveJuntoAlJson) &&
+                          new FileInfo(claveJuntoAlJson).Length == 32 &&
+                          !json.Contains(Convert.ToBase64String(
+                              File.ReadAllBytes(claveJuntoAlJson))),
+                    "clave de 256 bits en fichero separado, no en el JSON");
+                if (!OperatingSystem.IsWindows())
+                    Comprobar(File.GetUnixFileMode(claveJuntoAlJson) ==
+                              (UnixFileMode.UserRead |
+                               UnixFileMode.UserWrite),
+                        "fichero de clave con permisos 600");
+                var releidos = Ajustes.Cargar();
+                Comprobar(releidos.MisterContrasena == contrasena &&
+                          releidos.MisterContrasenaError == null,
+                    "releídos: contraseña descifrada correctamente");
+
+                // Sin clave: error claro, contraseña vacía y la
+                // carga NO inventa una clave nueva.
+                File.Delete(claveJuntoAlJson);
+                var sinClave = Ajustes.Cargar();
+                Comprobar(sinClave.MisterContrasena.Length == 0 &&
+                          sinClave.MisterContrasenaError != null &&
+                          sinClave.MisterContrasenaError.Contains("MiSTer") &&
+                          !File.Exists(claveJuntoAlJson),
+                    "sin clave: error en español y no se inventa otra");
+
+                // Migración: JSON antiguo con el claro. Al cargar
+                // se cifra, se reescribe sin claro y relee bien.
+                File.WriteAllText(rutaJson,
+                    "{\"MisterHost\":\"192.168.1.50\"," +
+                    "\"MisterUsuario\":\"root\"," +
+                    "\"MisterContrasena\":\"" + contrasena + "\"}");
+                var migrados = Ajustes.Cargar();
+                string jsonMigrado = File.ReadAllText(rutaJson);
+                Comprobar(migrados.MisterContrasena == contrasena &&
+                          !jsonMigrado.Contains(contrasena) &&
+                          jsonMigrado.Contains("MisterContrasenaCifrada") &&
+                          Ajustes.Cargar().MisterContrasena == contrasena,
+                    "migración del claro antiguo: cifrado y sin rastro");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(
+                    "EXPLORADORCSDB_DATOS", datosAntes);
+            }
+        }
+        finally
+        {
+            Directory.Delete(temporal, recursive: true);
+        }
+    }
+
+    // Lógica MiSTer sin MiSTer de verdad: validación de ajustes,
+    // MGL generado, rutas remotas saneadas, comandos SSH, huella
+    // de host, formatos y conexión fallida controlada contra un
+    // puerto local cerrado (debe dar error claro, no colgarse).
+    private static void ProbarMister()
+    {
+        Console.WriteLine("MiSTer (lógica, sin hardware):");
+        var ajustes = new Ajustes
+        {
+            MisterHost = "192.168.1.50",
+            MisterUsuario = "root",
+            MisterContrasena = "de-prueba",
+        };
+        Comprobar(MisterLanzador.Validar(ajustes) == null,
+            "ajustes MiSTer válidos pasan");
+        Comprobar(MisterLanzador.Validar(new Ajustes()) != null,
+            "sin IP de MiSTer no valida");
+        ajustes.MisterPuerto = 99999;
+        Comprobar(MisterLanzador.Validar(ajustes) != null,
+            "puerto imposible no valida");
+        ajustes.MisterPuerto = 22;
+        ajustes.MisterCoreC64 = "../C64";
+        Comprobar(MisterLanzador.Validar(ajustes) != null,
+            "core con .. no valida");
+        ajustes.MisterCoreC64 = "_Computer/C64";
+
+        var demo = new Demo
+        {
+            Nombre = "Demo & Prueba", IdCsdb = 12345,
+        };
+        var fichero = new FicheroDemo
+        {
+            RutaRelativa = "pack/side1.d64",
+            RutaCompleta = "/tmp/pack/side1.d64",
+        };
+        Comprobar(MisterLanzador.RutaEnMgl(demo, fichero) ==
+                  "ExploradorCSDb/12345-Demo & Prueba/pack/side1.d64",
+            "ruta MGL relativa a games/C64");
+        string mgl = MisterLanzador.GenerarMgl(
+            "_Computer/C64", MisterLanzador.RutaEnMgl(demo, fichero));
+        Comprobar(mgl.Contains("<rbf>_Computer/C64</rbf>") &&
+                  mgl.Contains("type=\"f\" index=\"1\"") &&
+                  mgl.Contains("Demo &amp; Prueba"),
+            "MGL con core C64, ranura f/1 y XML escapado");
+        Comprobar(MisterLanzador.SanearRutaRelativa(
+                      "../fuera\\..\\disco1.d64") == "fuera/disco1.d64",
+            "ruta remota saneada sin .. ni barras invertidas");
+        Comprobar(MisterLanzador.ComandoLoadCore() ==
+                  "echo 'load_core /media/fat/ExploradorCSDb.mgl' " +
+                  "> /dev/MiSTer_cmd",
+            "comando load_core exacto");
+        Comprobar(MisterLanzador.ComandoComprobarCore("_Computer/C64") ==
+                  "ls '/media/fat/_Computer/C64'*.rbf 2>/dev/null",
+            "comando de comprobación del core");
+        Comprobar(MisterLanzador.DecidirHuella("", "SHA256:abc") ==
+                      MisterLanzador.DecisionHuella.AceptarYGuardar &&
+                  MisterLanzador.DecidirHuella("SHA256:abc", "SHA256:abc") ==
+                      MisterLanzador.DecisionHuella.Aceptar &&
+                  MisterLanzador.DecidirHuella("SHA256:abc", "SHA256:xyz") ==
+                      MisterLanzador.DecisionHuella.Rechazar,
+            "huella SSH: primera vez guarda, cambio rechaza");
+        Comprobar(MisterLanzador.EsFormatoMister("demo.prg") &&
+                  MisterLanzador.EsFormatoMister("demo.D64") &&
+                  MisterLanzador.EsFormatoMister("demo.crt") &&
+                  MisterLanzador.EsFormatoMister("demo.tap") &&
+                  !MisterLanzador.EsFormatoMister("demo.x64") &&
+                  !MisterLanzador.EsFormatoMister("musica.sid"),
+            "formatos MiSTer: prg/d64/crt/tap sí, x64/sid no");
+        Comprobar(MisterLanzador.ArrancaSolo("demo.prg") &&
+                  MisterLanzador.ArrancaSolo("demo.crt") &&
+                  !MisterLanzador.ArrancaSolo("demo.d64"),
+            "arranque solo: prg/crt sí, disco no");
+
+        // Los ajustes MiSTer viajan en el JSON local y vuelven.
+        string json = System.Text.Json.JsonSerializer.Serialize(ajustes);
+        var releidos = System.Text.Json.JsonSerializer
+            .Deserialize<Ajustes>(json)!;
+        Comprobar(releidos.MisterHost == "192.168.1.50" &&
+                  releidos.MisterUsuario == "root" &&
+                  releidos.MisterCoreC64 == "_Computer/C64",
+            "ajustes MiSTer guardados y releídos del JSON");
+
+        // Conexión fallida controlada: puerto 1 de localhost,
+        // cerrado. Debe volver con error claro y rápido.
+        var ajustesMalos = new Ajustes
+        {
+            MisterHost = "127.0.0.1", MisterPuerto = 1,
+            MisterUsuario = "root", MisterContrasena = "de-prueba",
+        };
+        var lanzador = new MisterLanzador(ajustesMalos);
+        var (error, _) = lanzador.ProbarConexionAsync()
+            .GetAwaiter().GetResult();
+        Comprobar(error != null && error.Contains("127.0.0.1"),
+            "conexión fallida controlada da error claro");
     }
 
     // Escaneo de colección local: la carpeta dada o una sintética

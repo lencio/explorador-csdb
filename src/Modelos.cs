@@ -165,8 +165,8 @@ public class Demo
         return 1;
     }
 
-    // Nombre de carpeta con el mismo formato que la colección
-    // local: "2026-11-01 - Rings Of Medusa - AMID [265613]".
+    // Nombre de carpeta con el mismo formato que la colección del
+    // HP: "2026-11-01 - Rings Of Medusa - AMID [265613]".
     // La caché de descargas usa esta estructura para que todo sea
     // compatible con la colección local.
     public string NombreCarpeta()

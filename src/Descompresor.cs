@@ -1,10 +1,11 @@
 // Descompresor.cs
 // Descompresión de los formatos que trae CSDb, sobre todo en las
-// demos antiguas: .zip, .tar.gz, .tgz, .tar y .gz suelto
+// demos antiguas: .zip, .tar.gz, .tgz, .tar, .rar, .7z y .gz suelto
 // (p. ej. «fc_-_rambo_selector.d64.gz», que sin descomprimir no
-// es lanzable en VICE). Todo con la librería estándar de .NET:
-// System.IO.Compression (zip y gzip) y System.Formats.Tar (tar).
-// .bz2/.xz no vienen en la BCL y no se añaden dependencias.
+// es lanzable en VICE). Zip/gzip/tar con la librería estándar
+// de .NET (System.IO.Compression y System.Formats.Tar);
+// .rar/.7z se leen con SharpCompress (código gestionado, MIT).
+// .lha sigue sin soporte: no se encontró lector .NET mantenido.
 //
 // Seguridad: ninguna ruta extraída puede salir de la carpeta de
 // la demo (zip-slip / tar-slip): las entradas que escapan se
@@ -21,6 +22,7 @@ using System.Formats.Tar;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using SharpCompress.Archives;
 
 namespace ExploradorCSDb;
 
@@ -35,6 +37,7 @@ public static class Descompresor
         string n = nombre.ToLowerInvariant();
         return n.EndsWith(".zip") || n.EndsWith(".tar.gz") ||
                n.EndsWith(".tgz") || n.EndsWith(".tar") ||
+               n.EndsWith(".rar") || n.EndsWith(".7z") ||
                n.EndsWith(".gz");
     }
 
@@ -108,6 +111,9 @@ public static class Descompresor
         if (n.EndsWith(".tar"))
             return ConMarca(ruta, carpetaDemo,
                 () => ExtraerTar(ruta, carpeta, conGzip: false));
+        if (n.EndsWith(".rar") || n.EndsWith(".7z"))
+            return ConMarca(ruta, carpetaDemo,
+                () => ExtraerRar7z(ruta, carpeta));
         if (n.EndsWith(".gz"))
         {
             // .gz suelto: «nombre.d64.gz» -> «nombre.d64» junto a él.
@@ -202,6 +208,33 @@ public static class Descompresor
             if (entrada.DataStream == null) continue;
             using (var salida = File.Create(destino))
                 entrada.DataStream.CopyTo(salida);
+            extraidos.Add(Path.GetRelativePath(carpeta, destino));
+        }
+        return extraidos;
+    }
+
+    // Extrae un .rar o .7z en su carpeta con SharpCompress.
+    // Solo ficheros normales, con la misma protección anti-slip
+    // que zip/tar: cualquier ruta que escape se salta.
+    public static List<string> ExtraerRar7z(string ruta, string carpeta)
+    {
+        var extraidos = new List<string>();
+        // OpenArchive es el nombre actual en SharpCompress
+        // (antes Open); detecta .rar/.7z por el contenido.
+        using var archivo = ArchiveFactory.OpenArchive(ruta);
+        foreach (var entrada in archivo.Entries)
+        {
+            if (entrada.IsDirectory) continue;
+            string clave = entrada.Key ?? "";
+            string nombre = Path.GetFileName(clave);
+            if (nombre.Length == 0) continue;
+            if (EsBasuraMac(clave, nombre)) continue;
+            string? destino = DestinoSeguro(carpeta, clave);
+            if (destino == null) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(destino)!);
+            using (var flujo = entrada.OpenEntryStream())
+            using (var salida = File.Create(destino))
+                flujo.CopyTo(salida);
             extraidos.Add(Path.GetRelativePath(carpeta, destino));
         }
         return extraidos;

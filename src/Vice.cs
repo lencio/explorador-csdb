@@ -1,10 +1,9 @@
 // Vice.cs
 // Lanzamiento de demos en VICE (x64sc) en el propio ordenador.
 //
-// Diseño preparado para el futuro: ILanzador es la interfaz de
-// "lanzar esta demo en algún sitio". Hoy solo existe ViceLanzador;
-// cuando se quiera lanzar en la MiSTer por red, será otra clase
-// que implemente la misma interfaz sin tocar la ventana.
+// ILanzador es la interfaz de "lanzar esta demo en algún sitio":
+// ViceLanzador aquí mismo y MisterLanzador por red (Mister.cs).
+// La ventana elige destino y no sabe más de cada uno.
 
 using System;
 using System.Collections.Generic;
@@ -12,15 +11,18 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 namespace ExploradorCSDb;
 
 // Un destino donde lanzar demos. Devuelve null si lanzó bien o un
-// mensaje de error legible si no pudo.
+// mensaje de error legible si no pudo. Es asíncrono porque la
+// MiSTer implica red; progreso recibe mensajes para el estado.
 public interface ILanzador
 {
     string Nombre { get; }
-    string? Lanzar(Demo demo, FicheroDemo fichero);
+    Task<string?> LanzarAsync(
+        Demo demo, FicheroDemo fichero, Action<string> progreso);
 }
 
 // Lanza en VICE local con:  x64sc -autostart <fichero>
@@ -38,7 +40,14 @@ public class ViceLanzador : ILanzador
     // puesta y existe; si no, la autodetectada), o null.
     public string? RutaVice => Detectar(_ajustes.RutaVice);
 
-    public string? Lanzar(Demo demo, FicheroDemo fichero)
+    public Task<string?> LanzarAsync(
+        Demo demo, FicheroDemo fichero, Action<string> progreso)
+    {
+        // VICE es local e instantáneo: se resuelve al momento.
+        return Task.FromResult(Lanzar(demo, fichero));
+    }
+
+    private string? Lanzar(Demo demo, FicheroDemo fichero)
     {
         string? vice = RutaVice;
         if (vice == null)
@@ -211,7 +220,7 @@ public class ViceLanzador : ILanzador
             }
             // El zip oficial deja una carpeta vice-<arch>-gtk3-<versión>
             // en /Applications con bin/x64sc y x64sc.app dentro (así
-            // una instalación típica: vice-arm64-gtk3-3.10). Se buscan esas
+            // queda al descomprimir el zip oficial: vice-arm64-gtk3-3.10). Se buscan esas
             // carpetas para autodetectarlo sin indicar ruta.
             foreach (string raiz in new[]
             {
