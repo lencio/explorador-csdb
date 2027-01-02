@@ -6,7 +6,9 @@
 //     (en línea / carpeta local) y botones de carpeta, caché,
 //     VICE y MiSTer (diálogo de conexión por red).
 //   - Barra de herramientas: mes (en línea) o filtro de mes
-//     (local), buscador, filtro de tipo y de grupo, contador.
+//     (local), buscador dentro del mes con botón «Buscar en
+//     todo CSDb» (búsqueda global por demo y grupo, v1.4),
+//     filtro de tipo y de grupo, contador.
 //   - Izquierda: lista de demos. Doble clic = descargar si hace
 //     falta y lanzar en el destino elegido (VICE o MiSTer).
 //   - Derecha: ficha de la demo seleccionada con captura (en
@@ -97,10 +99,19 @@ public class VentanaPrincipal : Window
     private readonly ClienteCsdb _cliente;
     private readonly ViceLanzador _lanzadorVice;
     private readonly MisterLanzador _lanzadorMister;
-    private List<Demo> _demos = new List<Demo>();       // cargadas (mes o local)
+    private List<Demo> _demos = new List<Demo>();       // cargadas (mes, global o local)
     private Demo? _seleccionada;
-    private bool _ocupado;                              // descargando/lanzando
+    private bool _ocupado;                              // descargando/lanzando/buscando
     private bool _actualizandoFiltros;                  // evita bucles de combos
+    // Búsqueda global en todo CSDb: mientras está activa, la
+    // lista son sus resultados (no el mes) y el buscador no
+    // filtra en local, porque un resultado por grupo puede no
+    // llevar el texto en su nombre. Se sale eligiendo un mes,
+    // con «Actualizar catálogo» o cambiando de fuente.
+    private bool _busquedaGlobal;
+    private string _textoBusquedaGlobal = "";
+    private string? _tipoBusquedaGlobal;                // null = los 4 tipos
+    private bool _refrescandoLista;                     // evita bucles al repintar filas
 
     // ---------- Controles ----------
     // El texto de estos botones va en un TextBlock blanco propio,
@@ -124,14 +135,19 @@ public class VentanaPrincipal : Window
         MinWidth = 105,
         VerticalAlignment = VerticalAlignment.Center,
     };
-    private readonly ComboBox _comboMes = new ComboBox { MinWidth = 210 };
+    private readonly ComboBox _comboMes = new ComboBox { MinWidth = 185 };
     private readonly Button _botonActualizar = new Button { Content = "Actualizar catálogo" };
     private readonly TextBox _buscador = new TextBox
     {
-        Watermark = "Buscar por nombre o grupo…", MinWidth = 220,
+        Watermark = "Nombre o grupo…", MinWidth = 150,
     };
-    private readonly ComboBox _comboTipo = new ComboBox { MinWidth = 170 };
-    private readonly ComboBox _comboGrupo = new ComboBox { MinWidth = 190 };
+    // Búsqueda global en todo CSDb (solo en línea): el mismo
+    // texto del buscador, por nombre de demo y por grupo.
+    // Enter en el buscador hace lo mismo que este botón.
+    private readonly Button _botonBuscarGlobal =
+        new Button { Content = "Buscar en todo CSDb" };
+    private readonly ComboBox _comboTipo = new ComboBox { MinWidth = 145 };
+    private readonly ComboBox _comboGrupo = new ComboBox { MinWidth = 150 };
     private readonly ComboBox _comboMesFiltro = new ComboBox { MinWidth = 170 };
     private readonly TextBlock _contador = new TextBlock
     {
@@ -469,14 +485,20 @@ public class VentanaPrincipal : Window
 
     private Control ConstruirHerramientas()
     {
-        var panel = new StackPanel
+        // WrapPanel: con el botón de búsqueda global la barra
+        // ya no cabe en ventanas estrechas; lo que sobre baja
+        // a una segunda línea en vez de salirse por la derecha
+        // (el contador quedaba cortado, visto en captura).
+        var panel = new WrapPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
+            Orientation = Orientation.Horizontal,
+            ItemSpacing = 8, LineSpacing = 6,
         };
         panel.Children.Add(_comboMes);        // mes en línea
         panel.Children.Add(_botonActualizar); // recargar catálogo
         panel.Children.Add(_comboMesFiltro);  // filtro de mes en local
         panel.Children.Add(_buscador);
+        panel.Children.Add(_botonBuscarGlobal); // global, solo en línea
         panel.Children.Add(_comboTipo);
         panel.Children.Add(_comboGrupo);
         panel.Children.Add(_contador);
@@ -503,7 +525,11 @@ public class VentanaPrincipal : Window
         {
             if (_actualizandoFiltros) return;
             string? mes = MesDelCombo();
-            if (mes == null || mes == _ajustes.Mes && _demos.Count > 0) return;
+            // En búsqueda global, elegir incluso el mismo mes
+            // vuelve al catálogo de ese mes.
+            if (mes == null ||
+                mes == _ajustes.Mes && _demos.Count > 0 && !_busquedaGlobal)
+                return;
             _ajustes.Mes = mes;
             _ajustes.Guardar();
             if (_ajustes.Fuente == "enlinea")
@@ -512,11 +538,36 @@ public class VentanaPrincipal : Window
         _botonActualizar.Click += async (_, _) =>
             await CargarFuenteAsync(forzarRed: true);
         _buscador.TextChanged += (_, _) => AplicarFiltros();
-        _comboTipo.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
+        // Enter en el buscador = búsqueda global (en línea);
+        // sin Enter, el texto solo filtra el mes cargado.
+        _buscador.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter && _ajustes.Fuente == "enlinea")
+            {
+                e.Handled = true;
+                await BuscarGlobalAsync();
+            }
+        };
+        _botonBuscarGlobal.Click += async (_, _) => await BuscarGlobalAsync();
+        _comboTipo.SelectionChanged += async (_, _) =>
+        {
+            if (_actualizandoFiltros) return;
+            // En búsqueda global el tipo limita la propia
+            // búsqueda en CSDb (como en la TV): cambiarlo la
+            // repite con ese tipo, no filtra en local.
+            if (_busquedaGlobal)
+            {
+                string? tipo = TipoDelCombo();
+                if (tipo != _tipoBusquedaGlobal)
+                    await BuscarGlobalAsync();
+            }
+            else AplicarFiltros();
+        };
         _comboGrupo.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
         _comboMesFiltro.SelectionChanged += (_, _) => { if (!_actualizandoFiltros) AplicarFiltros(); };
         _lista.SelectionChanged += async (_, _) =>
         {
+            if (_refrescandoLista) return;
             if (_lista.SelectedItem is Demo demo)
                 await SeleccionarAsync(demo);
         };
@@ -544,6 +595,7 @@ public class VentanaPrincipal : Window
         _botonLocal.Classes.Set("activo", !enLinea);
         _comboMes.IsVisible = enLinea;
         _botonActualizar.IsVisible = enLinea;
+        _botonBuscarGlobal.IsVisible = enLinea;
         _comboMesFiltro.IsVisible = !enLinea;
     }
 
@@ -552,6 +604,8 @@ public class VentanaPrincipal : Window
     // petición a CSDb. En local: escaneo de la carpeta.
     private async Task CargarFuenteAsync(bool forzarRed)
     {
+        // Cargar mes o carpeta local sale de la búsqueda global.
+        _busquedaGlobal = false;
         if (_ajustes.Fuente == "local")
         {
             if (_ajustes.CarpetaLocal.Length == 0 ||
@@ -608,6 +662,64 @@ public class VentanaPrincipal : Window
         }
     }
 
+    // Tipo elegido en el combo, o null si es «Todos los tipos».
+    private string? TipoDelCombo() =>
+        _comboTipo.SelectedItem is string tipo &&
+        ColeccionLocal.TiposDemo.Contains(tipo)
+            ? tipo
+            : null;
+
+    // Búsqueda global en todo CSDb con el texto del buscador:
+    // por nombre de demo y por grupo, dos peticiones prudentes
+    // (ver ClienteCsdb.BuscarGlobalAsync). El tipo elegido en
+    // el combo limita la búsqueda; «Todos los tipos» busca en
+    // los cuatro tipos demo. La ficha y el lanzamiento de un
+    // resultado son los mismos que desde el mes.
+    private async Task BuscarGlobalAsync()
+    {
+        if (_ocupado || _ajustes.Fuente != "enlinea") return;
+        string texto = (_buscador.Text ?? "").Trim();
+        if (texto.Length < 2)
+        {
+            Estado("Escribe al menos 2 letras para buscar en todo CSDb.");
+            return;
+        }
+        _ocupado = true;
+        _botonBuscarGlobal.IsEnabled = false;
+        try
+        {
+            string? tipo = TipoDelCombo();
+            var resultado = await _cliente.BuscarGlobalAsync(
+                texto, tipo, Estado);
+            _busquedaGlobal = true;
+            _textoBusquedaGlobal = texto;
+            _tipoBusquedaGlobal = tipo;
+            _demos = resultado.Demos;
+            _seleccionada = null;
+            RefrescarLista();
+            int total = resultado.TotalPorNombre + resultado.TotalPorGrupo;
+            Estado(_demos.Count + " demos para «" + texto +
+                   "» en todo CSDb (" + resultado.TotalPorNombre +
+                   " por nombre, " + resultado.TotalPorGrupo +
+                   " por grupo)" +
+                   (total > _demos.Count
+                       ? "; se muestran las primeras 100 por vía, " +
+                         "afina el texto o el tipo."
+                       : ".") +
+                   " Elige un mes para volver al catálogo del mes.");
+            if (_demos.Count == 0) MostrarDetalleVacio();
+        }
+        catch (CsdbException ex)
+        {
+            EstadoError(ex.Message);
+        }
+        finally
+        {
+            _ocupado = false;
+            _botonBuscarGlobal.IsEnabled = true;
+        }
+    }
+
     // Si se pidió una demo concreta al arrancar (--demo id), la marca.
     private void SeleccionarDemoArranque()
     {
@@ -660,14 +772,30 @@ public class VentanaPrincipal : Window
     private void RefrescarLista()
     {
         _actualizandoFiltros = true;
-        _comboTipo.ItemsSource = new List<string> { "Todos los tipos" }
-            .Concat(_demos.Select(d => d.Tipo).Distinct()
-                .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)).ToList();
-        _comboTipo.SelectedIndex = 0;
-        _comboGrupo.ItemsSource = new List<string> { "Todos los grupos" }
-            .Concat(_demos.Select(d => d.Grupo).Where(g => g.Length > 0)
-                .Distinct().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)).ToList();
-        _comboGrupo.SelectedIndex = 0;
+        if (_busquedaGlobal)
+        {
+            // Los resultados llegan sin tipo ni grupo (los
+            // rellena la ficha al seleccionar), así que el
+            // combo de tipo ofrece los cuatro tipos demo para
+            // poder repetir la búsqueda limitada a uno, y el
+            // de grupo queda en «Todos los grupos».
+            _comboTipo.ItemsSource = new List<string> { "Todos los tipos" }
+                .Concat(ColeccionLocal.TiposDemo).ToList();
+            _comboTipo.SelectedItem = _tipoBusquedaGlobal ?? "Todos los tipos";
+            _comboGrupo.ItemsSource = new List<string> { "Todos los grupos" };
+            _comboGrupo.SelectedIndex = 0;
+        }
+        else
+        {
+            _comboTipo.ItemsSource = new List<string> { "Todos los tipos" }
+                .Concat(_demos.Select(d => d.Tipo).Distinct()
+                    .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)).ToList();
+            _comboTipo.SelectedIndex = 0;
+            _comboGrupo.ItemsSource = new List<string> { "Todos los grupos" }
+                .Concat(_demos.Select(d => d.Grupo).Where(g => g.Length > 0)
+                    .Distinct().OrderBy(g => g, StringComparer.OrdinalIgnoreCase)).ToList();
+            _comboGrupo.SelectedIndex = 0;
+        }
         _comboMesFiltro.ItemsSource = new List<string> { "Todos los meses" }
             .Concat(_demos.Select(d => d.Mes).Distinct()
                 .OrderByDescending(m => m, StringComparer.Ordinal)).ToList();
@@ -683,20 +811,48 @@ public class VentanaPrincipal : Window
         string grupo = _comboGrupo.SelectedItem as string ?? "Todos los grupos";
         string mesFiltro = _comboMesFiltro.SelectedItem as string ?? "Todos los meses";
 
-        var filtradas = _demos.Where(d =>
-            (tipo == "Todos los tipos" || d.Tipo == tipo) &&
-            (grupo == "Todos los grupos" || d.Grupo == grupo) &&
-            (_ajustes.Fuente == "enlinea" ||
-             mesFiltro == "Todos los meses" || d.Mes == mesFiltro) &&
-            (busqueda.Length == 0 ||
-             d.Nombre.Contains(busqueda, StringComparison.OrdinalIgnoreCase) ||
-             d.Grupo.Contains(busqueda, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
+        // En búsqueda global la lista ya son los resultados de
+        // CSDb: no se filtra en local ni por texto (un
+        // resultado por grupo puede no llevarlo en el nombre)
+        // ni por tipo/grupo (aún no se conocen sin ficha; el
+        // tipo ya limitó la búsqueda en el servidor).
+        var filtradas = _busquedaGlobal
+            ? _demos.ToList()
+            : _demos.Where(d =>
+                (tipo == "Todos los tipos" || d.Tipo == tipo) &&
+                (grupo == "Todos los grupos" || d.Grupo == grupo) &&
+                (_ajustes.Fuente == "enlinea" ||
+                 mesFiltro == "Todos los meses" || d.Mes == mesFiltro) &&
+                (busqueda.Length == 0 ||
+                 d.Nombre.Contains(busqueda, StringComparison.OrdinalIgnoreCase) ||
+                 d.Grupo.Contains(busqueda, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
 
         _lista.ItemsSource = filtradas;
         _contador.Text = filtradas.Count + " de " + _demos.Count + " demos";
         if (filtradas.Count > 0 && _seleccionada == null)
             _lista.SelectedIndex = 0;
+    }
+
+    // Repinta las filas de la lista sin perder la selección:
+    // la plantilla lee los textos al crear la fila, así que
+    // cuando la ficha rellena grupo/fecha/tipo de un resultado
+    // global hay que volver a asignar la fuente para verlo.
+    private void RepintarFila(Demo demo)
+    {
+        var items = _lista.ItemsSource;
+        if (items == null) return;
+        _refrescandoLista = true;
+        try
+        {
+            _lista.ItemsSource = null;
+            _lista.ItemsSource = items;
+            _lista.SelectedItem = demo;
+        }
+        finally
+        {
+            _refrescandoLista = false;
+        }
     }
 
     // ---------- Ficha de la demo seleccionada ----------
@@ -721,6 +877,12 @@ public class VentanaPrincipal : Window
                 Estado("Pidiendo la ficha de «" + demo.Nombre + "» a CSDb …");
                 bool deRed = await _cliente.CargarFichaAsync(demo);
                 if (_seleccionada != demo) return;
+                // Con la ficha ya se saben mes y tipo: si ya
+                // estaba descargada (típico en un resultado de
+                // la búsqueda global), se marca «en disco» y su
+                // fila se repinta con grupo, fecha y tipo.
+                _cliente.MarcarSiDescargada(demo);
+                RepintarFila(demo);
                 MostrarDetalle(demo);
                 Estado(deRed
                     ? "Ficha de «" + demo.Nombre + "» bajada de CSDb y cacheada."
@@ -757,7 +919,10 @@ public class VentanaPrincipal : Window
             Text = "Selecciona una demo de la lista para ver su ficha.\n\n" +
                    "En línea: navegas el catálogo de CSDb por meses sin " +
                    "descargar nada; la demo se baja a la caché local solo " +
-                   "cuando la lanzas (o con «Descargar sin lanzar»).\n\n" +
+                   "cuando la lanzas (o con «Descargar sin lanzar»). Con " +
+                   "«Buscar en todo CSDb» (o Enter en el buscador) buscas " +
+                   "por nombre de demo y por grupo en todo CSDb, no solo " +
+                   "en el mes.\n\n" +
                    "Carpeta local: apuntas la app a tu carpeta CSDB y " +
                    "navegas esa colección sin red.",
             Foreground = Secundario, TextWrapping = TextWrapping.Wrap,
@@ -803,8 +968,15 @@ public class VentanaPrincipal : Window
             });
         _detalle.Children.Add(new TextBlock
         {
-            Text = demo.Tipo + "  ·  " + demo.Fecha +
-                   (demo.IdCsdb.HasValue ? "  ·  CSDb #" + demo.IdCsdb.Value : ""),
+            // Sin huecos: un resultado global aún sin ficha no
+            // trae tipo ni fecha, pero sí su coincidencia.
+            Text = string.Join("  ·  ", new[]
+            {
+                demo.Tipo, demo.Fecha,
+                demo.CoincidenciaBusqueda.Length > 0
+                    ? "coincide por " + demo.CoincidenciaBusqueda : "",
+                demo.IdCsdb.HasValue ? "CSDb #" + demo.IdCsdb.Value : "",
+            }.Where(parte => parte.Length > 0)),
             Foreground = Secundario, FontSize = 13,
         });
         if (!string.IsNullOrEmpty(demo.Evento))
@@ -914,13 +1086,8 @@ public class VentanaPrincipal : Window
                 ItemsSource = demo.Ficheros,
                 MaxHeight = 260,
                 ItemTemplate = new FuncDataTemplate<FicheroDemo>((f, _) =>
-                    f == null
-                        ? new TextBlock()
-                        : new TextBlock
-                        {
-                            Text = f.TextoLista, FontSize = 13,
-                            Foreground = f.EsLanzable ? Texto : Secundario,
-                        }),
+                    TextoReciclable(f, x => x.TextoLista,
+                        x => x.EsLanzable ? Texto : Secundario)),
             };
             listaFicheros.DoubleTapped += async (_, _) =>
             {
@@ -948,14 +1115,9 @@ public class VentanaPrincipal : Window
                 ItemsSource = demo.Enlaces,
                 MaxHeight = 220,
                 ItemTemplate = new FuncDataTemplate<EnlaceDescarga>((e, _) =>
-                    e == null
-                        ? new TextBlock()
-                        : new TextBlock
-                        {
-                            Text = (e.EsInterno ? "↓ " : "↗ ") + e.TextoLista,
-                            FontSize = 13,
-                            Foreground = e.EsInterno ? Texto : Secundario,
-                        }),
+                    TextoReciclable(e,
+                        x => (x.EsInterno ? "↓ " : "↗ ") + x.TextoLista,
+                        x => x.EsInterno ? Texto : Secundario)),
             };
             listaEnlaces.DoubleTapped += (_, _) =>
             {
@@ -975,6 +1137,32 @@ public class VentanaPrincipal : Window
                 Foreground = Secundario, FontSize = 12,
             });
         }
+    }
+
+    // Texto de una fila de lista (ficheros/enlaces) a prueba de
+    // reciclado de plantillas: Avalonia puede crear el control
+    // con el dato a null y reutilizarlo luego para el dato de
+    // verdad sin volver a llamar a la plantilla, y la fila
+    // quedaba vacía (visto en captura con la ficha en caché,
+    // que se pinta todo de golpe). Actualizar también al
+    // cambiar el DataContext lo deja siempre con su texto.
+    private static TextBlock TextoReciclable<T>(
+        T? inicial, Func<T, string> texto, Func<T, IBrush> color)
+        where T : class
+    {
+        var bloque = new TextBlock { FontSize = 13 };
+        void Actualizar(object? dato)
+        {
+            if (dato is T valor)
+            {
+                bloque.Text = texto(valor);
+                bloque.Foreground = color(valor);
+            }
+        }
+        Actualizar(inicial);
+        bloque.DataContextChanged += (_, _) =>
+            Actualizar(bloque.DataContext);
+        return bloque;
     }
 
     private static TextBlock TituloSeccion(string texto) => new TextBlock

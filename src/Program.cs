@@ -16,6 +16,10 @@
 //                      baja el catálogo del mes, una ficha y una
 //                      demo pequeña a una caché temporal, con las
 //                      pausas de prudencia de la app.
+//   --autoprueba-busqueda "Booze Design"
+//                      búsqueda global en todo CSDb contra el
+//                      servidor de verdad, con conteos por vía
+//                      (nombre de demo y grupo) y una ficha.
 
 using System;
 using Avalonia;
@@ -46,6 +50,9 @@ public static class Program
             if (args[i] == "--autoprueba-red")
                 return Autoprueba.EjecutarRed(
                     i + 1 < args.Length ? args[i + 1] : "2026-11");
+            if (args[i] == "--autoprueba-busqueda")
+                return Autoprueba.EjecutarBusquedaRed(
+                    i + 1 < args.Length ? args[i + 1] : "Booze Design");
             if (args[i] == "--carpeta" && i + 1 < args.Length)
                 OpcionesArranque.Carpeta = args[++i];
             else if (args[i] == "--mes" && i + 1 < args.Length)

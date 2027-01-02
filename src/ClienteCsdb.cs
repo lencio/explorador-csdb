@@ -5,6 +5,10 @@
 //     listado de releases hasta fin de mes) y se filtran en local
 //     los cuatro tipos demo. El webservice XML no tiene listado,
 //     solo fichas por id, por eso el catálogo sale del listado.
+//   - Búsqueda global en todo CSDb (v1.4, como la de Android TV
+//     v0.61): DOS peticiones a la búsqueda avanzada de csdb.dk,
+//     una por nombre de release y otra por grupo, limitadas a
+//     los cuatro tipos demo, hasta 100 resultados por vía.
 //   - Ficha de una demo: webservice XML
 //     (csdb.dk/webservice/?type=release&id=...), que trae grupos,
 //     evento, créditos, captura y enlaces de descarga internos.
@@ -65,8 +69,8 @@ public class ClienteCsdb
         // User-Agent propio, como piden las reglas del webservice.
         string contacto = ajustes.Contacto.Trim();
         string ua = contacto.Length > 0
-            ? "ExploradorCSDb/1.3.4 (LencioAsimov; " + contacto + ")"
-            : "ExploradorCSDb/1.3.4 (LencioAsimov)";
+            ? "ExploradorCSDb/1.4.0 (LencioAsimov; " + contacto + ")"
+            : "ExploradorCSDb/1.4.0 (LencioAsimov)";
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(ua);
     }
 
@@ -312,9 +316,15 @@ public class ClienteCsdb
         return true;
     }
 
-    // Copia los datos de ficha sobre la demo del catálogo sin pisar
-    // su estado local (carpeta/ficheros descargados).
-    private static void AplicarFicha(Demo destino, Demo ficha)
+    // Copia los datos de ficha sobre la demo sin pisar su estado
+    // local (carpeta/ficheros descargados). Público para la
+    // autoprueba. Un resultado de la búsqueda global llega solo
+    // con id y nombre: la ficha le rellena grupo, tipo, fecha y
+    // mes (el mes hace falta para su carpeta en la caché, igual
+    // que una demo del catálogo del mes). La fecha de la ficha
+    // solo pisa la que hubiera si es más completa (una demo del
+    // mes ya trae su día del listado).
+    public static void AplicarFicha(Demo destino, Demo ficha)
     {
         destino.Enlaces = ficha.Enlaces;
         destino.UrlCaptura = ficha.UrlCaptura;
@@ -322,7 +332,12 @@ public class ClienteCsdb
         destino.Puesto = ficha.Puesto;
         destino.Creditos = ficha.Creditos;
         if (ficha.Grupo.Length > 0) destino.Grupo = ficha.Grupo;
-        if (ficha.Fecha.Length >= 7) destino.Fecha = ficha.Fecha;
+        if (destino.Tipo.Length == 0 && ficha.Tipo.Length > 0)
+            destino.Tipo = ficha.Tipo;
+        if (ficha.Fecha.Length > destino.Fecha.Length)
+            destino.Fecha = ficha.Fecha;
+        if (destino.Mes.Length == 0 && destino.Fecha.Length >= 7)
+            destino.Mes = destino.Fecha.Substring(0, 7);
         destino.FichaCargada = true;
     }
 
@@ -348,15 +363,26 @@ public class ClienteCsdb
         };
 
         // Fecha: con día si viene completo; si solo hay año y mes
-        // (frecuente en demos de los 80), queda como "1988-06".
-        if (int.TryParse(Texto("ReleaseYear"), out int ano) && ano > 0 &&
-            int.TryParse(Texto("ReleaseMonth"), out int mes) && mes >= 1 && mes <= 12)
+        // (frecuente en demos de los 80), queda como "1988-06"; y
+        // si solo hay año (las que solo salen en la búsqueda
+        // global, en ningún mes concreto), queda el año "1988".
+        if (int.TryParse(Texto("ReleaseYear"), out int ano) && ano > 0)
         {
-            ficha.Fecha = ano.ToString("0000") + "-" + mes.ToString("00");
-            if (int.TryParse(Texto("ReleaseDay"), out int dia) &&
-                dia >= 1 && dia <= 31)
-                ficha.Fecha += "-" + dia.ToString("00");
+            ficha.Fecha = ano.ToString("0000");
+            if (int.TryParse(Texto("ReleaseMonth"), out int mes) &&
+                mes >= 1 && mes <= 12)
+            {
+                ficha.Fecha += "-" + mes.ToString("00");
+                if (int.TryParse(Texto("ReleaseDay"), out int dia) &&
+                    dia >= 1 && dia <= 31)
+                    ficha.Fecha += "-" + dia.ToString("00");
+            }
         }
+        // Mes derivado de la fecha si la demo base no lo traía
+        // (resultado de búsqueda global): así la ficha cacheada
+        // ya sabe en qué mes va su carpeta de la caché.
+        if (ficha.Mes.Length == 0 && ficha.Fecha.Length >= 7)
+            ficha.Mes = ficha.Fecha.Substring(0, 7);
 
         // Grupos que la publicaron.
         var grupos = release.Element("ReleasedBy")?
@@ -431,6 +457,182 @@ public class ClienteCsdb
         }
     }
 
+    // ---------- Búsqueda global en todo CSDb ----------
+
+    // Ids de tipo de release en la búsqueda avanzada de CSDb,
+    // para limitarla a los cuatro tipos demo (los mismos que
+    // usa la versión Android TV v0.61).
+    private static readonly Dictionary<string, int> IdsTipoBusqueda =
+        new Dictionary<string, int>
+        {
+            { "C64 Demo", 1 },
+            { "C64 One-File Demo", 2 },
+            { "C64 Basic Demo", 22 },
+            { "C64 Fake Demo", 24 },
+        };
+
+    // Resultado de una búsqueda global: demos sin duplicados
+    // (cada una con su coincidencia demo/grupo) y cuántas
+    // encontró CSDb por cada vía, aunque solo se muestren las
+    // primeras 100 de cada una.
+    public class ResultadoBusquedaGlobal
+    {
+        public List<Demo> Demos { get; set; } = new List<Demo>();
+        public int TotalPorNombre { get; set; }
+        public int TotalPorGrupo { get; set; }
+    }
+
+    // URL de la búsqueda avanzada de CSDb para una de las dos
+    // vías: por nombre de release (form[release_name]) o por
+    // grupo (form[group_name] con release_group_rel, que pide
+    // las releases de los grupos que coinciden). Rango de
+    // fechas 1982 hasta el año que viene (incluye las demos
+    // sin mes concreto que el catálogo por meses no enseña) y
+    // solo tipos demo: los cuatro, o uno si se pide tipo.
+    // Público para la autoprueba.
+    public static string UrlBusquedaGlobal(string texto, bool porGrupo,
+                                           string? tipo)
+    {
+        var parametros = new List<string>();
+        void Pon(string nombre, string valor) => parametros.Add(
+            Uri.EscapeDataString(nombre) + "=" +
+            Uri.EscapeDataString(valor));
+        Pon("form[category]", "releases");
+        Pon("showprpage", "100");
+        Pon("form[release_rday1]", "1");
+        Pon("form[release_rmonth1]", "1");
+        Pon("form[release_ryear1]", "1982");
+        Pon("form[release_rday2]", "31");
+        Pon("form[release_rmonth2]", "12");
+        Pon("form[release_ryear2]",
+            (DateTime.Now.Year + 1).ToString());
+        if (porGrupo)
+        {
+            Pon("form[group_name]", texto);
+            Pon("form[release_group_rel]", "on");
+        }
+        else
+        {
+            Pon("form[release_name]", texto);
+        }
+        var ids = tipo != null &&
+                  IdsTipoBusqueda.TryGetValue(tipo, out int idTipo)
+            ? new[] { idTipo }
+            : IdsTipoBusqueda.Values.ToArray();
+        foreach (int id in ids) Pon("rrelease_type[]", id.ToString());
+        return "https://csdb.dk/search/advancedresult.php?" +
+               string.Join("&", parametros);
+    }
+
+    // Extrae los resultados de una página de búsqueda avanzada:
+    // el total («Found: N matches») y los enlaces a releases
+    // del bloque principal de resultados. Fuera del bloque
+    // quedan los «Top Demos» de la barra lateral, que también
+    // enlazan releases y no son resultados. Cada demo sale solo
+    // con id, nombre y coincidencia: grupo, tipo y fecha los
+    // rellena su ficha al seleccionarla, como en la TV.
+    // Público para la autoprueba.
+    public static (int Total, List<Demo> Demos) ParsearBusquedaGlobal(
+        string html, string coincidencia)
+    {
+        var mTotal = Regex.Match(html, @"Found:\s*(\d+)\s+matches");
+        int total = mTotal.Success ? int.Parse(mTotal.Groups[1].Value) : 0;
+
+        // Bloque principal: tras «Showing 1 - 100» y hasta el
+        // primer <hr> que lo cierra.
+        string bloque = "";
+        var mBloque = Regex.Match(html, @"Showing\s+\d+\s*-\s*\d+");
+        if (mBloque.Success)
+        {
+            bloque = html.Substring(mBloque.Index + mBloque.Length);
+            int fin = bloque.IndexOf("<hr>", StringComparison.Ordinal);
+            if (fin >= 0) bloque = bloque.Substring(0, fin);
+        }
+
+        var demos = new List<Demo>();
+        var vistos = new HashSet<int>();
+        foreach (Match m in Regex.Matches(bloque,
+                     @"href=""/release/\?id=(\d+)"">([^<]+)</a>"))
+        {
+            int id = int.Parse(m.Groups[1].Value);
+            if (!vistos.Add(id)) continue;
+            demos.Add(new Demo
+            {
+                IdCsdb = id,
+                Nombre = WebUtility.HtmlDecode(m.Groups[2].Value).Trim(),
+                Url = "https://csdb.dk/release/?id=" + id,
+                CoincidenciaBusqueda = coincidencia,
+            });
+        }
+        return (total, demos);
+    }
+
+    // Funde las dos vías sin duplicados: si una demo coincidió
+    // por nombre y por grupo, su coincidencia queda «demo y
+    // grupo». Orden final por nombre, como en la TV.
+    // Público para la autoprueba.
+    public static List<Demo> FusionarResultadosBusqueda(
+        List<Demo> porNombre, List<Demo> porGrupo)
+    {
+        var porId = new Dictionary<int, Demo>();
+        foreach (var demo in porNombre.Concat(porGrupo))
+        {
+            if (demo.IdCsdb == null) continue;
+            if (porId.TryGetValue(demo.IdCsdb.Value, out var antes))
+            {
+                if (antes.CoincidenciaBusqueda != demo.CoincidenciaBusqueda)
+                    antes.CoincidenciaBusqueda = "demo y grupo";
+            }
+            else
+            {
+                porId[demo.IdCsdb.Value] = demo;
+            }
+        }
+        return porId.Values
+            .OrderBy(d => d.Nombre, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    // Busca en todo CSDb por nombre de demo y por grupo: dos
+    // peticiones, cada una por la puerta espaciada (≥3 s entre
+    // ellas, como todo lo demás). tipo limita a un tipo demo
+    // concreto; null busca en los cuatro. progreso avisa de
+    // cada vía para la barra de estado. Ante un 429 salta
+    // CsdbException y no se reintenta en bucle.
+    public async Task<ResultadoBusquedaGlobal> BuscarGlobalAsync(
+        string texto, string? tipo, Action<string>? progreso = null)
+    {
+        progreso?.Invoke("Buscando «" + texto +
+                         "» en todo CSDb por nombre de demo…");
+        byte[] porNombreBytes = await PedirAsync(
+            UrlBusquedaGlobal(texto, porGrupo: false, tipo),
+            "la búsqueda global de «" + texto + "» por nombre");
+        var porNombre = ParsearBusquedaGlobal(
+            System.Text.Encoding.UTF8.GetString(porNombreBytes), "demo");
+
+        progreso?.Invoke("Buscando «" + texto +
+                         "» en todo CSDb por grupo…");
+        byte[] porGrupoBytes = await PedirAsync(
+            UrlBusquedaGlobal(texto, porGrupo: true, tipo),
+            "la búsqueda global de «" + texto + "» por grupo");
+        var porGrupo = ParsearBusquedaGlobal(
+            System.Text.Encoding.UTF8.GetString(porGrupoBytes), "grupo");
+
+        var demos = FusionarResultadosBusqueda(
+            porNombre.Demos, porGrupo.Demos);
+        // Las que ya estén descargadas en la caché se marcan
+        // (sin ficha aún no se sabe su mes/tipo, así que esto
+        // solo acierta si la carpeta coincide; al seleccionar
+        // una, su ficha rellena mes/tipo y se vuelve a marcar).
+        foreach (var demo in demos) MarcarSiDescargada(demo);
+        return new ResultadoBusquedaGlobal
+        {
+            Demos = demos,
+            TotalPorNombre = porNombre.Total,
+            TotalPorGrupo = porGrupo.Total,
+        };
+    }
+
     // ---------- Captura de pantalla ----------
 
     // Descarga la captura a la caché si no está, y devuelve su ruta
@@ -472,6 +674,15 @@ public class ClienteCsdb
         }
 
         await CargarFichaAsync(demo);
+        // Con la ficha ya se saben mes y tipo (un resultado de
+        // la búsqueda global no los traía): puede que ya
+        // estuviera en la caché y el primer marcado no la viera.
+        MarcarSiDescargada(demo);
+        if (demo.Descargada)
+        {
+            progreso("«" + demo.Nombre + "» ya estaba en la caché local.");
+            return;
+        }
         var internos = demo.Enlaces.Where(e => e.EsInterno).ToList();
         if (internos.Count == 0)
             throw new CsdbException(

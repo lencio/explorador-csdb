@@ -14,6 +14,12 @@
 //     Contra CSDb de verdad, con las pausas de la app: baja el
 //     catálogo del mes, la ficha de una demo pequeña conocida y la
 //     demo a una caché temporal, y comprueba el resultado.
+//
+//   ExploradorCSDb --autoprueba-busqueda "Booze Design"
+//     Búsqueda global en todo CSDb contra el servidor de verdad:
+//     por nombre de demo y por grupo, con conteos por vía, y la
+//     ficha del primer resultado (o de «Edge of Disgrace» si
+//     sale) para comprobar que rellena grupo, tipo, fecha y mes.
 
 using System;
 using System.Collections.Generic;
@@ -49,6 +55,7 @@ public static class Autoprueba
     {
         Console.WriteLine("Autoprueba del Explorador CSDb (sin red)");
         ProbarParseoListado();
+        ProbarBusquedaGlobal();
         ProbarParseoFicha();
         ProbarFicheroPrincipal();
         ProbarComandoVice();
@@ -119,6 +126,128 @@ public static class Autoprueba
             "listado que llega a mayo cubre junio de 1988");
         Comprobar(!ClienteCsdb.ListadoCubreMes(html, "2026-10"),
             "listado cortado no cubre el mes (habría que pedir más)");
+    }
+
+    // Búsqueda global sin red: URLs de las dos vías, parseo de
+    // la página de resultados (fuera la barra lateral), fusión
+    // sin duplicados con coincidencia «demo y grupo», y la
+    // ficha rellenando mes/tipo de un resultado que solo traía
+    // id y nombre.
+    private static void ProbarBusquedaGlobal()
+    {
+        Console.WriteLine("Búsqueda global en todo CSDb (sin red):");
+
+        string urlNombre = ClienteCsdb.UrlBusquedaGlobal(
+            "Edge of Disgrace", porGrupo: false, tipo: null);
+        Comprobar(urlNombre.StartsWith(
+                      "https://csdb.dk/search/advancedresult.php?") &&
+                  urlNombre.Contains("form%5Brelease_name%5D=" +
+                                     "Edge%20of%20Disgrace") &&
+                  !urlNombre.Contains("group_name"),
+            "URL por nombre de demo, sin vía de grupo");
+        Comprobar(urlNombre.Contains("rrelease_type%5B%5D=1") &&
+                  urlNombre.Contains("rrelease_type%5B%5D=2") &&
+                  urlNombre.Contains("rrelease_type%5B%5D=22") &&
+                  urlNombre.Contains("rrelease_type%5B%5D=24") &&
+                  urlNombre.Contains("showprpage=100"),
+            "los 4 tipos demo y 100 resultados por vía");
+        string urlGrupo = ClienteCsdb.UrlBusquedaGlobal(
+            "Booze Design", porGrupo: true, tipo: "C64 Demo");
+        Comprobar(urlGrupo.Contains("form%5Bgroup_name%5D=" +
+                                    "Booze%20Design") &&
+                  urlGrupo.Contains("form%5Brelease_group_rel%5D=on") &&
+                  urlGrupo.Contains("rrelease_type%5B%5D=1") &&
+                  !urlGrupo.Contains("rrelease_type%5B%5D=2"),
+            "URL por grupo con release_group_rel y un solo tipo");
+
+        // Página de resultados con el formato de CSDb: total,
+        // bloque «Showing» con dos demos (una repetida) y la
+        // barra lateral «Top Demos» tras el <hr>, que no cuenta.
+        const string html = @"
+<html><body>
+Found: 137 matches<br>
+Showing 1 - 100<br>
+<table>
+<tr><td><a href=""/release/?id=100001"">Edge of Disgrace</a></td></tr>
+<tr><td><a href=""/release/?id=100001"">Edge of Disgrace</a></td></tr>
+<tr><td><a href=""/release/?id=99999"">Otra &amp; Demo</a></td></tr>
+</table>
+<hr>
+Top Demos: <a href=""/release/?id=555"">De la barra lateral</a>
+</body></html>";
+        var (total, demos) = ClienteCsdb.ParsearBusquedaGlobal(html, "demo");
+        Comprobar(total == 137, "total de la vía leído (137)");
+        Comprobar(demos.Count == 2 &&
+                  demos[0].Nombre == "Edge of Disgrace" &&
+                  demos[0].IdCsdb == 100001 &&
+                  demos[1].Nombre == "Otra & Demo",
+            "resultados sin duplicar y sin barra lateral");
+        Comprobar(demos.All(d => d.CoincidenciaBusqueda == "demo" &&
+                                 d.Grupo.Length == 0 &&
+                                 d.Tipo.Length == 0 &&
+                                 d.Mes.Length == 0),
+            "resultado solo con id, nombre y coincidencia");
+        Comprobar(demos[0].TextoSubtitulo == "coincide por demo",
+            "subtítulo sin huecos antes de la ficha");
+
+        // Fusión de las dos vías: la que coincide por ambas
+        // queda «demo y grupo» y no se duplica.
+        var porGrupo = new List<Demo>
+        {
+            new Demo { IdCsdb = 100001, Nombre = "Edge of Disgrace",
+                       CoincidenciaBusqueda = "grupo" },
+            new Demo { IdCsdb = 777, Nombre = "Aardvark",
+                       CoincidenciaBusqueda = "grupo" },
+        };
+        var fusion = ClienteCsdb.FusionarResultadosBusqueda(demos, porGrupo);
+        Comprobar(fusion.Count == 3 &&
+                  fusion.First(d => d.IdCsdb == 100001)
+                      .CoincidenciaBusqueda == "demo y grupo" &&
+                  fusion[0].Nombre == "Aardvark",
+            "fusión sin duplicados, «demo y grupo», orden por nombre");
+
+        // La ficha rellena grupo, tipo, fecha y mes del
+        // resultado global (para su carpeta en la caché).
+        const string xml = @"<?xml version=""1.0"" encoding=""UTF-8""?>
+<CSDbData><Release><ID>100001</ID><Name>Edge of Disgrace</Name>
+<Type>C64 Demo</Type><ReleaseDay>25</ReleaseDay>
+<ReleaseMonth>10</ReleaseMonth><ReleaseYear>2008</ReleaseYear>
+<ReleasedBy><Group><ID>2002</ID><Name>Booze Design</Name></Group></ReleasedBy>
+<DownloadLinks><DownloadLink>
+<Link>https://csdb.dk/getinternalfile.php/1/edge.zip</Link>
+<Downloads>10</Downloads><Status>Ok</Status></DownloadLink>
+</DownloadLinks></Release></CSDbData>";
+        var resultado = fusion.First(d => d.IdCsdb == 100001);
+        ClienteCsdb.AplicarFicha(resultado,
+            ClienteCsdb.ParsearFichaXml(xml, resultado));
+        Comprobar(resultado.Grupo == "Booze Design" &&
+                  resultado.Tipo == "C64 Demo" &&
+                  resultado.Fecha == "2008-10-25" &&
+                  resultado.Mes == "2008-10",
+            "la ficha rellena grupo, tipo, fecha y mes");
+        Comprobar(resultado.RutaEnRaiz("/cache") ==
+                  Path.Combine("/cache", "2008-10", "C64 Demo",
+                      "2008-10-25 - Edge of Disgrace - Booze Design [100001]"),
+            "carpeta en caché como una demo del mes");
+        Comprobar(resultado.TextoSubtitulo.Contains("Booze Design") &&
+                  resultado.TextoSubtitulo.Contains("coincide por demo y grupo"),
+            "subtítulo completo tras la ficha");
+
+        // Demo antigua solo con año: fecha «1988», sin mes, y
+        // su carpeta va bajo «sin-fecha» sin romperse.
+        const string xmlAntigua = @"<?xml version=""1.0"" encoding=""UTF-8""?>
+<CSDbData><Release><ID>42</ID><Name>Demo Ochentera</Name>
+<Type>C64 One-File Demo</Type><ReleaseDay>0</ReleaseDay>
+<ReleaseMonth>0</ReleaseMonth><ReleaseYear>1988</ReleaseYear>
+</Release></CSDbData>";
+        var antigua = new Demo { IdCsdb = 42, Nombre = "Demo Ochentera",
+                                 CoincidenciaBusqueda = "grupo" };
+        ClienteCsdb.AplicarFicha(antigua,
+            ClienteCsdb.ParsearFichaXml(xmlAntigua, antigua));
+        Comprobar(antigua.Fecha == "1988" && antigua.Mes.Length == 0 &&
+                  antigua.RutaEnRaiz("/cache").Contains(
+                      Path.Combine("sin-fecha", "C64 One-File Demo")),
+            "solo año: fecha 1988 y carpeta bajo sin-fecha");
     }
 
     // Ficha XML mínima con el formato del webservice.
@@ -794,6 +923,93 @@ public static class Autoprueba
         }
         Console.WriteLine("Resultado: " + _bien + " bien, " + _mal + " mal.");
         return _mal == 0 ? 0 : 1;
+    }
+
+    // Búsqueda global contra CSDb de verdad: dos peticiones
+    // (nombre y grupo) con las pausas de la app, conteos por
+    // vía y la ficha de un resultado para comprobar que se
+    // rellena igual que desde el mes. No descarga la demo.
+    public static int EjecutarBusquedaRed(string texto)
+    {
+        Console.WriteLine("Autoprueba de búsqueda global contra CSDb: «" +
+                          texto + "» (con las pausas de prudencia)");
+        try
+        {
+            EjecutarBusquedaRedAsync(texto).GetAwaiter().GetResult();
+        }
+        catch (CsdbException ex)
+        {
+            Console.WriteLine("  MAL  " + ex.Message);
+            _mal++;
+        }
+        Console.WriteLine("Resultado: " + _bien + " bien, " + _mal + " mal.");
+        return _mal == 0 ? 0 : 1;
+    }
+
+    private static async Task EjecutarBusquedaRedAsync(string texto)
+    {
+        // Caché temporal para no tocar los datos reales.
+        string temporal = Path.Combine(Path.GetTempPath(),
+            "explorador-csdb-busqueda-" + Guid.NewGuid().ToString("N"));
+        // También las cachés de fichas/capturas van a lo temporal.
+        Environment.SetEnvironmentVariable("EXPLORADORCSDB_DATOS", temporal);
+        var ajustes = new Ajustes
+        {
+            CarpetaCache = Path.Combine(temporal, "cache"),
+        };
+        var cliente = new ClienteCsdb(ajustes);
+        try
+        {
+            var resultado = await cliente.BuscarGlobalAsync(
+                texto, tipo: null,
+                mensaje => Console.WriteLine("  " + mensaje));
+            Console.WriteLine("  Por nombre: " + resultado.TotalPorNombre +
+                              " en CSDb; por grupo: " +
+                              resultado.TotalPorGrupo +
+                              "; mostradas sin duplicados: " +
+                              resultado.Demos.Count);
+            foreach (var demo in resultado.Demos.Take(10))
+                Console.WriteLine("    #" + demo.IdCsdb + " " + demo.Nombre +
+                                  " (coincide por " +
+                                  demo.CoincidenciaBusqueda + ")");
+            Comprobar(resultado.Demos.Count > 0,
+                "la búsqueda global devuelve demos");
+            Comprobar(resultado.Demos
+                          .Select(d => d.IdCsdb).Distinct().Count() ==
+                      resultado.Demos.Count,
+                "sin duplicados entre las dos vías");
+            Comprobar(resultado.Demos.All(d =>
+                          d.CoincidenciaBusqueda.Length > 0),
+                "cada resultado dice si coincide por demo o grupo");
+
+            // Ficha de «Edge of Disgrace» si salió; si no, la
+            // primera. Debe rellenar grupo, tipo, fecha y mes.
+            var elegida = resultado.Demos.FirstOrDefault(d =>
+                              d.Nombre.Contains("Edge of Disgrace",
+                                  StringComparison.OrdinalIgnoreCase))
+                          ?? resultado.Demos[0];
+            await cliente.CargarFichaAsync(elegida);
+            Console.WriteLine("  Ficha: #" + elegida.IdCsdb + " " +
+                              elegida.Nombre + " · " + elegida.Grupo +
+                              " · " + elegida.Tipo + " · " +
+                              elegida.Fecha + " · mes " + elegida.Mes +
+                              " · enlaces " + elegida.Enlaces.Count +
+                              " · captura " +
+                              (elegida.UrlCaptura ?? "(sin)"));
+            Comprobar(elegida.Grupo.Length > 0 &&
+                      ColeccionLocal.TiposDemo.Contains(elegida.Tipo) &&
+                      elegida.Fecha.Length >= 4,
+                "la ficha rellena grupo, tipo demo y fecha");
+            Comprobar(elegida.Mes.Length == 0 ||
+                      elegida.Fecha.StartsWith(elegida.Mes,
+                          StringComparison.Ordinal),
+                "el mes sale de la fecha de la ficha");
+        }
+        finally
+        {
+            if (Directory.Exists(temporal))
+                Directory.Delete(temporal, recursive: true);
+        }
     }
 
     private static async Task EjecutarRedAsync(string mes)

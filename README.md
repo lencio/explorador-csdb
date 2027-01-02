@@ -31,9 +31,16 @@ descarga en el HP).
 2. Se abre en modo **En línea (CSDb)** con el mes actual. Elige
    mes arriba a la izquierda (desde 1982); la primera vez pide el
    catálogo a CSDb y lo cachea.
-3. Busca por nombre/grupo y filtra por tipo y grupo. Al
-   seleccionar una demo se pide su ficha (con captura, créditos y
-   descargas) y también se cachea.
+3. Busca por nombre/grupo dentro del mes y filtra por tipo y
+   grupo, o pulsa **«Buscar en todo CSDb»** (o Enter en el
+   buscador) para buscar por nombre de demo y por grupo en
+   todo CSDb, no solo en ese mes: cada resultado dice si
+   coincide por demo o por grupo, y su ficha y lanzamiento
+   son los mismos que desde el mes. El tipo elegido limita
+   también la búsqueda global. Al seleccionar una demo se
+   pide su ficha (con captura, créditos y descargas) y
+   también se cachea. Para volver al mes, elige un mes en el
+   selector.
 4. **Doble clic** en una demo (o botón «Lanzar»): si no
    está en la caché, la descarga entonces, descomprime lo que
    traiga (`.zip`, `.tar.gz`, `.tgz`, `.tar`, `.rar`, `.7z` o `.gz` suelto,
@@ -122,6 +129,18 @@ espaciadas y respuestas cacheadas en `investigacion/`:
   demos (302 one-file y 10 multipartes). Las demos antiguas
   sin día conocido en CSDb (`1988-06-??`) se muestran con
   fecha `1988-06`.
+- **Búsqueda global**: dos peticiones a la búsqueda avanzada
+  de CSDb (`search/advancedresult.php`), una por nombre de
+  release (`form[release_name]`) y otra por grupo
+  (`form[group_name]` con `release_group_rel`), limitadas a
+  los cuatro tipos demo (o al tipo elegido) y a 100
+  resultados por vía, sin duplicados e indicando si cada
+  demo coincide por nombre, por grupo o por ambos. Si hay
+  más de 100 por vía se avisa para afinar el texto. Como
+  todo lo demás, pasa por la puerta espaciada. Los
+  resultados llegan solo con nombre; grupo, tipo y fecha los
+  rellena la ficha al seleccionar, igual que en Android TV
+  v0.61, de donde viene esta búsqueda.
 - **Ficha**: webservice XML, solo al seleccionar la demo. Trae
   grupos, party y puesto, créditos, URL de captura y enlaces de
   descarga. La captura se baja una vez y se cachea.
@@ -138,7 +157,7 @@ espaciadas y respuestas cacheadas en `investigacion/`:
     con caché, la app funciona sin red.
   - Ante un **429** no reintenta en bucle: avisa en la barra de
     estado y se sigue con lo cacheado o con la carpeta local.
-  - User-Agent: `ExploradorCSDb/1.3.4 (LencioAsimov)`. CSDb pide
+  - User-Agent: `ExploradorCSDb/1.4.0 (LencioAsimov)`. CSDb pide
     además un contacto; se puede poner en el ajuste `Contacto`
     del JSON de ajustes (ver abajo) y se añade al User-Agent.
 - En las pruebas desde la nube, CSDb respondió sin antibot ni 429
@@ -198,6 +217,7 @@ El lanzamiento está detrás de una interfaz (`ILanzador`):
 ```
 ExploradorCSDb --autoprueba [carpetaCSDB]   # sin ventana ni red
 ExploradorCSDb --autoprueba-red 2026-11     # contra CSDb de verdad
+ExploradorCSDb --autoprueba-busqueda "Booze Design"  # búsqueda global real
 ExploradorCSDb --mes 2026-11 --demo 265613  # abre en ese mes/demo
 ExploradorCSDb --carpeta <rutaCSDB>         # abre en modo local
 ```
@@ -232,10 +252,10 @@ nativas de Avalonia dentro del único fichero también en macOS.)
 
 ## Limitaciones conocidas
 
-- La búsqueda es dentro del mes cargado (en línea) o de la
-  colección local; no hay buscador global de CSDb (el webservice
-  no lo ofrece y raspar su buscador sería justo lo que sus reglas
-  prohíben).
+- La búsqueda global muestra hasta 100 resultados por vía
+  (nombre y grupo); si CSDb encuentra más, hay que afinar el
+  texto o limitar por tipo. En modo carpeta local la
+  búsqueda es solo dentro de la colección local.
 - El catálogo pide 1200 releases hasta fin de mes y sube a
   3000/6000 si el mes no cabe (época dorada). Un mes hipotético
   con más de 6000 releases de todo tipo quedaría cortado por el

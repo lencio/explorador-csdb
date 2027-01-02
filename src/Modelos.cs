@@ -103,6 +103,14 @@ public class Demo
     // pide la ficha, o si viene de la colección local).
     public List<EnlaceDescarga> Enlaces { get; set; } = new List<EnlaceDescarga>();
 
+    // En la búsqueda global en todo CSDb, por qué coincidió:
+    // "demo" (nombre de la release), "grupo" (grupo que la
+    // publicó) o "demo y grupo". Vacío fuera de la búsqueda
+    // global. No se guarda en ninguna caché: es solo para
+    // enseñar en la lista de resultados.
+    [JsonIgnore]
+    public string CoincidenciaBusqueda { get; set; } = "";
+
     // Datos extra de la ficha en línea (webservice XML).
     public string? UrlCaptura { get; set; }     // captura de pantalla
     public string? RutaCaptura { get; set; }    // captura ya en caché
@@ -171,7 +179,13 @@ public class Demo
     // compatible con la colección local.
     public string NombreCarpeta()
     {
-        string fecha = Fecha.Length >= 10 ? Fecha : (Mes.Length == 7 ? Mes + "-01" : "sin-fecha");
+        // Fecha completa si la hay; si solo hay año y mes, el
+        // día 01 como relleno; si solo hay año (demos antiguas
+        // de la búsqueda global), el año tal cual.
+        string fecha = Fecha.Length >= 10 ? Fecha
+            : Mes.Length == 7 ? Mes + "-01"
+            : Fecha.Length >= 4 ? Fecha
+            : "sin-fecha";
         string texto = fecha + " - " + Nombre +
                        (Grupo.Length > 0 ? " - " + Grupo : "") +
                        (IdCsdb.HasValue ? " [" + IdCsdb.Value + "]" : "");
@@ -180,16 +194,31 @@ public class Demo
 
     // Ruta que ocuparía (u ocupa) en una raíz de colección/caché:
     // <raíz>/2026-11/C64 Basic Demo/2026-11-01 - ... [265613]/
+    // Una demo de la búsqueda global aún sin ficha no conoce su
+    // mes ni su tipo, y alguna antigua solo tiene año en CSDb:
+    // en ese caso la carpeta va bajo «sin-fecha» para no mezclar
+    // rutas a medias (al pedir la ficha se rellenan mes y tipo
+    // y la ruta ya es la normal).
     public string RutaEnRaiz(string raiz) =>
-        Path.Combine(raiz, Mes, Tipo, NombreCarpeta());
+        Path.Combine(raiz,
+            Mes.Length == 7 ? Mes : "sin-fecha",
+            Tipo.Length > 0 ? Tipo : "C64 Demo",
+            NombreCarpeta());
 
-    // Textos de la fila en la lista de demos.
+    // Textos de la fila en la lista de demos. Los huecos se
+    // saltan: un resultado de búsqueda global sin ficha aún no
+    // tiene grupo, fecha ni tipo, pero sí su coincidencia.
     [JsonIgnore]
     public string TextoTitulo => Nombre;
     [JsonIgnore]
-    public string TextoSubtitulo =>
-        (Grupo.Length > 0 ? Grupo + "  ·  " : "") + Fecha + "  ·  " + Tipo +
-        (Descargada ? "  ·  en disco" : "");
+    public string TextoSubtitulo => string.Join("  ·  ",
+        new[]
+        {
+            Grupo, Fecha, Tipo,
+            CoincidenciaBusqueda.Length > 0
+                ? "coincide por " + CoincidenciaBusqueda : "",
+            Descargada ? "en disco" : "",
+        }.Where(parte => parte.Length > 0));
 }
 
 // Formatos de texto pequeños compartidos por la interfaz.
